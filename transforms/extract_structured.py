@@ -33,7 +33,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 from civic_utils import (all_docs_dirs, all_meetings_dirs, load_json, agency_data_dir,
                          agency_docs_dir, load_agencies, claude_p_command)
-from transforms.triage import predict_relevance
+from transforms.triage import predict_relevance, is_numeric_chunk, numeric_ratio
 import config
 
 DATA_DIR = REPO_ROOT / "data"
@@ -635,6 +635,14 @@ def extract_structured(text, meeting_meta, cache_path=None):
     for ci, chunk in enumerate(chunks):
         prev = results.get(ci)
         if _chunk_is_final(prev):
+            continue
+        if is_numeric_chunk(chunk):
+            # Retired, not dropped: the record counts it in _retired_chunks.
+            results[ci] = {"error": "numeric_table", "retired": True,
+                           "retired_at": datetime.now().isoformat(),
+                           "retired_why": f"numeric_ratio {numeric_ratio(chunk):.2f}"}
+            _save_chunk_cache(cache_path, fingerprint, results)
+            print(f"  chunk {ci+1}/{len(chunks)} skipped: numeric table")
             continue
         prompt = EXTRACTION_PROMPT + meta_context + "\n" + chunk
         try:
