@@ -29,7 +29,7 @@
   "body_encoding": "base64",
   "expect_document": {
     "label": "DOCX",
-    "verdict": "unsupported"
+    "verdict": "ok"
   },
-  "note": "Del Mar AgendaCenter serves some agendas as .docx. Captured 2026-11-22, the first real failure fixture the pipeline produced. Pinned as UNSUPPORTED: if .docx support is added, this must flip to DOCX/ok and this expectation must be re-recorded."
+  "note": "Del Mar AgendaCenter serves some agendas as .docx. Captured 2026-11-22, the first real failure fixture the pipeline produced. Pinned as UNSUPPORTED until 2026-11-28, when download_pdf began keeping a .docx as text; re-recorded as DOCX/ok then."
 }

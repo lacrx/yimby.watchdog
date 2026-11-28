@@ -3,6 +3,7 @@
 
 import base64
 import hashlib
+import io
 import json
 import os
 import re
@@ -10,6 +11,7 @@ import shutil
 import subprocess
 import time
 import traceback
+import zipfile
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse
@@ -182,6 +184,37 @@ def _is_pdf_file(path):
         return False
 
 
+def docx_text(data):
+    """Plain text from .docx bytes, standard library only. None if it is not one."""
+    try:
+        xml = zipfile.ZipFile(io.BytesIO(data)).read("word/document.xml")
+    except Exception:
+        return None
+    text = re.sub(r"<[^>]+>", " ", xml.decode("utf-8", "replace"))
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _save_docx(content, dest_path):
+    """Keep a .docx served where a PDF was expected, and its text as the .txt.
+
+    Del Mar posts meeting-cancellation notices as .docx. Before 2026-11-28 each one
+    was logged as a failed download twice a day for as long as the meeting stayed
+    in the recheck window. Its text is what downstream reads anyway (doc index,
+    triage, extraction all work from the .txt), so the document is now kept
+    rather than failed. The original bytes sit beside it as .docx, which is also
+    what marks it as fetched. Returns False if the bytes are not a readable .docx.
+    """
+    text = docx_text(content)
+    if not text:
+        return False
+    docx_path = dest_path.with_suffix(".docx")
+    part = docx_path.with_name(docx_path.name + ".part")
+    part.write_bytes(content)
+    os.replace(part, docx_path)
+    dest_path.with_suffix(".txt").write_text(text + "\n")
+    return True
+
+
 def _save_pdf(content, dest_path):
     """Write content to dest_path only if it is a PDF (atomic via .part)."""
     if not _is_pdf_bytes(content):
@@ -331,6 +364,8 @@ def download_pdf(url, dest_path, headers=None, verify=True):
     (e.g. a saved challenge page) it is deleted and re-fetched.
     eScribe URLs are paced and attempt browser bypass on Cloudflare 403.
     """
+    if dest_path.with_suffix(".docx").exists() and dest_path.with_suffix(".txt").exists():
+        return True  # fetched before as a .docx; see _save_docx
     if dest_path.exists() and dest_path.stat().st_size > 0:
         if dest_path.suffix.lower() != ".pdf" or _is_pdf_file(dest_path):
             return True
@@ -358,6 +393,9 @@ def download_pdf(url, dest_path, headers=None, verify=True):
                             verify=verify)
         resp.raise_for_status()
         if _save_pdf(resp.content, dest_path):
+            return True
+        if _save_docx(resp.content, dest_path):
+            print(f"  download: kept a .docx as text for {url}", flush=True)
             return True
         print(f"  download: non-PDF response ({resp.status_code}, "
               f"{resp.headers.get('Content-Type', '?')}) for {url}", flush=True)
