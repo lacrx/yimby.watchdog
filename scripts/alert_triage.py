@@ -52,6 +52,13 @@ _RULES: list[tuple[str, re.Pattern, str]] = [
     # ── loss: content is being missed and nothing else is saying so ──
     (
         "loss",
+        re.compile(r"no new permit in \S+ days", re.I),
+        "No newly applied permit has arrived for longer than the agency ever goes "
+        "quiet. Whatever the cause (host moved, stale copy, dead feed), the "
+        "permits are missing; pipeline_doctor.find_stale_permits.",
+    ),
+    (
+        "loss",
         re.compile(r"no dated meeting document", re.I),
         "The scraper is returning nothing dated for an agency, so its meetings "
         "are simply absent. This is the shape that goes unnoticed longest.",
