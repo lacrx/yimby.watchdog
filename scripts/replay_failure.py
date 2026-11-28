@@ -34,7 +34,8 @@ and keep "I do not support this document type" as a verdict separate from
 
 Exit codes. 0 and 3 keep the repo convention that an empty listing is a failure:
     0  listing: parsed at least one item.  document: the body is a usable PDF,
-       so whatever failed at capture time would now succeed.
+       or a .docx download_pdf now keeps as text (since 2026-11-28), so
+       whatever failed at capture time would now succeed.
     3  something is broken: the parser returned nothing or raised, or the
        document is neither a document we support nor anything recognisable.
     4  the document is valid and intact but of a type the pipeline does not
@@ -198,7 +199,7 @@ def classify_document(data):
     """What the captured bytes actually are.
 
     Returns (label, detail, verdict) where verdict is one of:
-        "ok"          a PDF: the pipeline would accept this today
+        "ok"          a PDF, or a .docx with text: the pipeline accepts this today
         "unsupported" a real document of a type we do not handle
         "broken"      not a document at all
     """
@@ -211,7 +212,10 @@ def classify_document(data):
         except Exception as exc:
             return "ZIP", f"corrupt: {type(exc).__name__}", "broken"
         if "word/document.xml" in names:
-            return "DOCX", f"{len(names)} entries", "unsupported"
+            # download_pdf keeps a .docx as text since 2026-11-28; one with no text
+            # is still saved by nothing, so it stays unsupported.
+            ok = bool(civic_utils.docx_text(data))
+            return "DOCX", f"{len(names)} entries", "ok" if ok else "unsupported"
         if any(n.startswith("xl/") for n in names):
             return "XLSX", f"{len(names)} entries", "unsupported"
         if any(n.startswith("ppt/") for n in names):
@@ -242,14 +246,7 @@ def classify_document(data):
     return "unrecognised", f"first bytes {data[:16]!r}", "broken"
 
 
-def docx_text(data):
-    """Plain text from a .docx, standard library only. None if it will not."""
-    try:
-        xml = zipfile.ZipFile(io.BytesIO(data)).read("word/document.xml")
-    except Exception:
-        return None
-    text = re.sub(r"<[^>]+>", " ", xml.decode("utf-8", "replace"))
-    return re.sub(r"\s+", " ", text).strip()
+docx_text = civic_utils.docx_text
 
 
 def replay_document(fixture, show):
@@ -262,17 +259,20 @@ def replay_document(fixture, show):
     label, detail, verdict = classify_document(data)
     print(f"content: {label} ({detail})")
 
+    if verdict == "ok" and label == "DOCX":
+        text = docx_text(data)
+        print(f"text:    {len(text)} chars")
+        print(f"  {text[:show * 160]}")
+        print("REPLAY OK: download_pdf keeps a .docx as text now, so this "
+              "capture-time failure is not reproducible.")
+        return 0
+
     if verdict == "ok":
         print("REPLAY OK: the body is a valid PDF, so download_pdf would accept "
               "it now. The capture-time failure is not reproducible.")
         return 0
 
     if verdict == "unsupported":
-        if label == "DOCX":
-            text = docx_text(data)
-            if text:
-                print(f"text:    {len(text)} chars extractable without a new dependency")
-                print(f"  {text[:show * 160]}")
         print(f"UNSUPPORTED: a valid {label}, intact, of a type the pipeline does "
               "not handle. Not a parser bug. Supporting this type is a decision.")
         return 4
