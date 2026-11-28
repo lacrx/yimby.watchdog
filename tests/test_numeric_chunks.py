@@ -42,7 +42,11 @@ class NumericRatio(unittest.TestCase):
 
 class SkipInExtraction(unittest.TestCase):
     def test_numeric_chunk_is_retired_and_counted(self):
-        from transforms import extract_structured as es
+        # extract_structured reads config at import; CI has neither
+        # config.local.yaml nor AWS, so serve every key its default.
+        import config
+        with mock.patch.object(config, "_load", return_value={}):
+            from transforms import extract_structured as es
         text = PROSE[:es.CHUNK_SIZE - 5000] + "\n" + COUNT_ROWS[:es.CHUNK_SIZE * 2]
         calls = []
 
