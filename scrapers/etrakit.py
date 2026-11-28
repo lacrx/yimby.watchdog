@@ -284,48 +284,27 @@ def search_project_numbers(session, base_url, prefix):
 MAX_GAP_RECHECK = 200
 
 
-class _PinnedAdapter(requests.adapters.HTTPAdapter):
-    """Accept exactly one certificate, by SHA-256 fingerprint, whatever name it carries."""
+class _TLSNameAdapter(requests.adapters.HTTPAdapter):
+    """Verify the certificate fully, but against `name` instead of the URL's host.
 
-    def __init__(self, pin, **kw):
-        self._pin = pin
+    For an origin server reached by its own address that carries the public
+    name's certificate: Oceanside's etrakit.cityofoceanside.com is the server
+    behind crw.cityofoceanside.com's firewall, and since 2026-11-24 it presents a
+    Let's Encrypt certificate for crw. The chain, the dates and the name are all
+    still checked, so unlike a fingerprint pin this survives every renewal.
+    """
+
+    def __init__(self, name, **kw):
+        self._name = name
         super().__init__(**kw)
 
     def init_poolmanager(self, *args, **kw):
-        kw["assert_fingerprint"] = self._pin
+        kw["assert_hostname"] = self._name
+        kw["server_hostname"] = self._name
         super().init_poolmanager(*args, **kw)
 
 
-class _PinFallbackAdapter(requests.adapters.HTTPAdapter):
-    """Verify normally; after a certificate failure, use the pinned fingerprint instead.
-
-    The fallback sticks for the rest of the session so each request does not pay
-    the failing handshake and its retries again. A certificate that matches
-    neither the CA chain nor the pin still raises, so a changed certificate is
-    an outage rather than a silent accept.
-    """
-
-    def __init__(self, pin, **kw):
-        self._pinned = _PinnedAdapter(pin, **kw)
-        self._use_pin = False
-        super().__init__(**kw)
-
-    def send(self, request, **kw):
-        if not self._use_pin:
-            try:
-                return super().send(request, **kw)
-            except requests.exceptions.SSLError:
-                self._use_pin = True
-                print("  TLS: certificate does not verify by name; using the pinned "
-                      "fingerprint from agencies.yaml", flush=True)
-        return self._pinned.send(request, **kw)
-
-    def close(self):
-        self._pinned.close()
-        super().close()
-
-
-def _make_session(retry_500=True, pin=None):
+def _make_session(retry_500=True, tls_name=None):
     """HTTP session with retries.
 
     eTRAKiT answers HTTP 500 for permit numbers that do not exist yet, so the
@@ -333,9 +312,7 @@ def _make_session(retry_500=True, pin=None):
     frontier with backoff cost ~20 minutes per run. The page then parses to
     None and counts as a miss.
 
-    `pin` is the `permits.tls_sha256` fingerprint from agencies.yaml, for a
-    server presenting a certificate issued to another name. Normal verification
-    is still tried first, so the pin goes unused once the server is fixed.
+    `tls_name` is a host entry's `tls_name` from agencies.yaml; see _TLSNameAdapter.
     """
     session = requests.Session()
     session.headers["User-Agent"] = UA
@@ -343,12 +320,85 @@ def _make_session(retry_500=True, pin=None):
     retry = requests.packages.urllib3.util.retry.Retry(
         total=3, backoff_factor=2, status_forcelist=statuses
     )
-    if pin:
-        adapter = _PinFallbackAdapter(pin, max_retries=retry)
+    if tls_name:
+        adapter = _TLSNameAdapter(tls_name, max_retries=retry)
     else:
         adapter = requests.adapters.HTTPAdapter(max_retries=retry)
     session.mount("https://", adapter)
     return session
+
+
+# The city can move eTRAKiT, put it behind a different firewall, renew a certificate
+# under another name, or stand up a second copy, without telling anyone. Between
+# 2026-11-24 and 2026-11-28 it did three of those at once. So every command picks its
+# host at start-up rather than trusting one URL:
+#   - the hosts are `permits.base_url`, then each `permits.mirrors` entry, in order;
+#   - a host is used only if it returns our newest stored permit with the same type
+#     and applied date. That rejects a host that is down, fails TLS, or serves a
+#     different or older database. etrakit.oceansideca.org is that last case: it
+#     answers, and it is a separate copy missing everything after BLDG26-1706;
+#   - using anything but the first host is logged to errors.jsonl, which the doctor
+#     shows as a degraded finding, so a fallback is seen without paging anyone;
+#   - no host passing exits nonzero, which is a loss finding and an alert.
+
+def _hosts(permit_config):
+    """[(base_url, tls_name)] in the order to try them."""
+    hosts = [(permit_config["base_url"].rstrip("/"), permit_config.get("tls_name"))]
+    for m in permit_config.get("mirrors") or []:
+        hosts.append((m["base_url"].rstrip("/"), m.get("tls_name")))
+    return hosts
+
+
+def _reference_permit(agency):
+    """The newest stored permit, the one any genuine host must still return."""
+    permits_dir = agency_data_dir(agency) / "permits"
+    for path in sorted(permits_dir.glob("etrakit-permits-*.jsonl"), reverse=True):
+        rows = [r for r in read_jsonl(path) if r.get("type") and r.get("applied")
+                and re.fullmatch(r"[A-Z]+\d\d-\d+", r.get("permit_no", ""))]
+        if rows:
+            return max(rows, key=lambda r: int(r["permit_no"].rsplit("-", 1)[1]))
+    return None
+
+
+def _probe(session, base_url, ref):
+    """None if this host is the live database, else why not."""
+    try:
+        if ref is None:
+            # Nothing stored yet to compare against: only require a real eTRAKiT answer.
+            fetch_permit(session, base_url, f"BLDG{date.today():%y}-0001")
+            return None
+        got = fetch_permit(session, base_url, ref["permit_no"])
+    except Exception as exc:
+        return f"{type(exc).__name__}: {exc}"[:200]
+    if got is None:
+        return f"does not have {ref['permit_no']}, our newest permit (an older copy)"
+    if (got["type"], got["applied"]) != (ref["type"], ref["applied"]):
+        return (f"{ref['permit_no']} is a different permit there "
+                f"({got['type']}, {got['applied']}): a separate database")
+    return None
+
+
+def _connect(agency, permit_config, retry_500=True):
+    """(session, base_url) for the first host that is the live database; else exit 1."""
+    ref = _reference_permit(agency)
+    rejected = []
+    for base_url, tls_name in _hosts(permit_config):
+        # Probe without retrying 500s: the not-found page is a 500, and a stale copy
+        # answering it must read as "an older copy", not as a retry error.
+        probe = _make_session(retry_500=False, tls_name=tls_name)
+        why = _probe(probe, base_url, ref)
+        probe.close()
+        if why is None:
+            session = _make_session(retry_500=retry_500, tls_name=tls_name)
+            if rejected:
+                note = "; ".join(f"{u}: {w}" for u, w in rejected)
+                print(f"  HOST: using {base_url}; skipped {note}", flush=True)
+                log_failure(agency, "etrakit host", platform="etrakit",
+                            error=f"using mirror {base_url}; skipped {note}"[:500])
+            return session, base_url
+        rejected.append((base_url, why))
+    _exit_on_request_errors(f"{agency}: no eTRAKiT host is the live database: " +
+                            "; ".join(f"{u}: {w}" for u, w in rejected))
 
 
 # A scrape that stopped on request errors did not reach the frontier, so this
@@ -430,7 +480,6 @@ def cmd_fetch(args):
         sys.exit(1)
 
     permit_config = config["permits"]
-    base_url = permit_config["base_url"]
     data_dir = agency_data_dir(agency_slug)
     permits_dir = data_dir / "permits"
     permits_dir.mkdir(parents=True, exist_ok=True)
@@ -458,7 +507,7 @@ def cmd_fetch(args):
             start_seq = max_existing + 1
             print(f"Resuming from {prefix}{start_seq:04d} ({len(existing)} existing permits)", flush=True)
 
-    session = _make_session(retry_500=False, pin=permit_config.get("tls_sha256"))
+    session, base_url = _connect(agency_slug, permit_config, retry_500=False)
 
     new_results = []
     stopped_on_errors = False
@@ -570,7 +619,6 @@ def cmd_enrich(args):
         sys.exit(1)
 
     permit_config = config["permits"]
-    base_url = permit_config["base_url"]
     data_dir = agency_data_dir(agency_slug)
     permits_dir = data_dir / "permits"
 
@@ -610,7 +658,7 @@ def cmd_enrich(args):
         needs_enrichment = needs_enrichment[:batch_size]
         print(f"Batch limited to {batch_size} permits")
 
-    session = _make_session(pin=permit_config.get("tls_sha256"))
+    session, base_url = _connect(agency_slug, permit_config)
     permit_index = {p["permit_no"]: p for p in permits}
     enriched_count = 0
     failed = []
@@ -668,13 +716,12 @@ def cmd_backfill_apn(args):
         sys.exit(1)
 
     permit_config = config["permits"]
-    base_url = permit_config["base_url"]
     data_dir = agency_data_dir(agency_slug)
     permits_dir = data_dir / "permits"
 
     years = list(range(args.start_year, args.end_year + 1)) if not args.year else [args.year]
 
-    session = _make_session(pin=permit_config.get("tls_sha256"))
+    session, base_url = _connect(agency_slug, permit_config)
     total_backfilled = 0
 
     for year in years:
@@ -750,7 +797,6 @@ def cmd_projects(args):
         sys.exit(1)
 
     permit_config = config["permits"]
-    base_url = permit_config["base_url"]
     data_dir = agency_data_dir(agency_slug)
     permits_dir = data_dir / "permits"
     permits_dir.mkdir(parents=True, exist_ok=True)
@@ -769,7 +815,7 @@ def cmd_projects(args):
         if existing:
             print(f"Loaded {len(existing)} existing projects for {year}")
 
-    session = _make_session(pin=permit_config.get("tls_sha256"))
+    session, base_url = _connect(agency_slug, permit_config)
     prefixes = args.prefixes.split(",") if args.prefixes else PROJECT_PREFIXES
 
     all_project_nos = []
@@ -850,7 +896,6 @@ def cmd_refresh(args):
     if not config or "permits" not in config:
         print(f"No permit config for agency '{args.agency}'")
         sys.exit(1)
-    base_url = config["permits"]["base_url"]
     permits_dir = agency_data_dir(args.agency) / "permits"
     this_year = datetime.now().year
     years = list(range(this_year - args.years + 1, this_year + 1))
@@ -864,7 +909,7 @@ def cmd_refresh(args):
         kinds.append(("project", "project_no", "etrakit-projects-{}.jsonl", fetch_project,
                       TERMINAL_PROJECT_STATUSES, False))
 
-    session = _make_session(pin=config["permits"].get("tls_sha256"))
+    session, base_url = _connect(args.agency, config["permits"])
     stopped = []
     failed = []
     for kind, key, pattern, fetcher, terminal, housing_first in kinds:

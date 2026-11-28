@@ -28,7 +28,7 @@ REPO_ROOT = Path(__file__).parent
 sys.path.insert(0, str(REPO_ROOT))
 from civic_utils import (load_agencies, all_docs_dirs, agency_data_dir,
                          agency_docs_dir, agency_meetings_dir, normalize_date,
-                         escribe_blocked_until, claude_p_command)
+                         escribe_blocked_until, claude_p_command, permit_jsonl_files)
 try:
     from civic_utils import RECHECK_DAYS
 except ImportError:  # civic_utils builder not landed yet
@@ -506,6 +506,65 @@ def _advertises_document(m):
     if m.get("pdf_url") or m.get("agenda_url") or m.get("minutes_url"):
         return True
     return bool([d for d in (m.get("documents") or []) if d])
+
+
+PERMIT_STALE_DAYS = 14
+
+
+def _parse_applied(value):
+    """An `applied` field as a date: eTRAKiT writes M/D/YYYY, ArcGIS YYYY-MM-DD."""
+    for fmt in ("%m/%d/%Y", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(str(value)[:10], fmt).date()
+        except ValueError:
+            continue
+    return None
+
+
+def find_stale_permits(today=None):
+    """Permit agencies whose newest applied permit is older than `stale_days`.
+
+    The backstop under every exit code. Whatever the city does to its permit
+    system (a new host, a new firewall, a copy that answers with old data, a
+    feed that stops updating), the effect we care about is the same: no new
+    permits arrive. Carlsbad's ArcGIS feed stopped on 2024-01-14 and every run
+    since has logged "0 new permits" without an error, which no other check
+    could see.
+
+    `permits.stale_days` in agencies.yaml overrides the default. A
+    `permits.known_stale` reason turns the finding into a printed note, for a
+    source we know is dead and have decided to keep.
+
+    Returns [(slug, name, newest_or_never, age_days_or_None, known_reason)].
+    """
+    today = today or datetime.now().date()
+    out = []
+    for slug, cfg in load_agencies().items():
+        permits = cfg.get("permits")
+        if not permits:
+            continue
+        newest = None
+        for path in permit_jsonl_files(slug, "permits"):
+            try:
+                with open(path) as fh:
+                    for line in fh:
+                        try:
+                            d = _parse_applied(json.loads(line).get("applied", ""))
+                        except ValueError:
+                            continue
+                        if d and d <= today and (newest is None or d > newest):
+                            newest = d
+            except OSError:
+                continue
+        try:
+            limit = int(permits.get("stale_days") or PERMIT_STALE_DAYS)
+        except (TypeError, ValueError):
+            limit = PERMIT_STALE_DAYS
+        age = (today - newest).days if newest else None
+        if age is None or age > limit:
+            out.append((slug, cfg.get("name", slug), newest.isoformat() if newest else "never",
+                        age, permits.get("known_stale")))
+    return out
 
 
 def find_stale_agencies(max_age_days=30):
@@ -1117,6 +1176,15 @@ def diagnose(dry_run=False):
 
     for name, newest, reason in find_stale_agencies():
         finding = f"{name}: {reason}; newest meeting {newest} (scraper may be blocked or broken)"
+        diagnosis["findings"].append(finding)
+        print(f"  FINDING: {finding}")
+
+    for slug, name, newest, age, known in find_stale_permits():
+        if known:
+            print(f"  note: {name} permits stale since {newest} (known: {known})")
+            continue
+        finding = (f"{name}: no new permit in {age if age is not None else 'any'} days; "
+                   f"newest applied {newest} (permit source moved, stale or blocked)")
         diagnosis["findings"].append(finding)
         print(f"  FINDING: {finding}")
 

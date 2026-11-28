@@ -113,6 +113,8 @@ Permits and planning projects are standalone structured data (type, description,
 
 Each scraper in `scrapers/` implements a platform adapter. `lambda_handler.py` dispatches meetings by the `platform` field in `agencies.yaml`. Supported meeting platforms: `legistar_html`, `legistar_odata`, `escribe`, `civicplus`, `civicclerk`, `granicus`, `swagit`, `carlsbad_cms`, `laserfiche`, `primegov`, custom HTML. Permit platforms (dispatched by `permits.platform`): `etrakit` (Oceanside), `arcgis` (Carlsbad; generic for any ArcGIS Feature Service).
 
+eTRAKiT hosts are chosen per run, not trusted: each command tries `permits.base_url` then each `permits.mirrors` entry and uses the first that returns our newest stored permit unchanged. A fallback is an `etrakit host` record in errors.jsonl (degraded); no qualifying host exits 1 (loss). A mirror's `tls_name` verifies its certificate against another name, for an origin carrying the public name's cert. If the city moves eTRAKiT, add the new host as a mirror; a stale copy listed there is skipped by itself. The doctor flags any permit agency with no newly applied permit in `permits.stale_days` (default 14) as loss; `permits.known_stale: "<reason>"` turns that into a note (Carlsbad's ArcGIS feed, frozen since 2024-01-14).
+
 `civic_utils.py` provides shared helpers: `load_agencies()`, `agency_data_dir()`, `permit_jsonl_files()`, PDF-to-text, content hashing.
 
 ## Related Projects

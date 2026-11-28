@@ -47,10 +47,21 @@ agencies:
       # eTRAKiT behind Sucuri's WAF (since at least 2023-01), which forwards to the
       # origin server that etrakit.cityofoceanside.com names directly. On 2026-11-24
       # the origin got a Let's Encrypt cert for crw, which broke the direct name.
-      # etrakit.oceansideca.org/eTRAKiT is a newer build on a separate database,
-      # behind on status changes (checked 2026-11-28); do not switch to it until the
-      # city links to it.
+      # Each command uses the first of base_url and mirrors that returns our newest
+      # permit unchanged (scrapers/etrakit.py `_connect`), so a mirror is safe to list
+      # even when it is a stale copy: it is skipped until it is the live database.
       base_url: https://crw.cityofoceanside.com/etrakit3
+      mirrors:
+        # The origin, reached around Sucuri, verified against crw's name.
+        - base_url: https://etrakit.cityofoceanside.com/etrakit3
+          tls_name: crw.cityofoceanside.com
+        # A newer CentralSquare build on a separate database, stood up 2026-11-24.
+        # On 2026-11-28 it stopped at BLDG26-1706, which is a different permit there.
+        # Listed so that it takes over by itself if the city cuts over to it.
+        - base_url: https://etrakit.oceansideca.org/eTRAKiT
+      # Days without a newly applied permit before the doctor calls it a loss. The
+      # longest gap since 2021 is 5 days (Thanksgiving).
+      stale_days: 10
     enabled: true
 
   carlsbad:
@@ -106,6 +117,10 @@ agencies:
     permits:
       platform: arcgis
       service_url: https://services.arcgis.com/ay9ePoQ2UfAX3U38/arcgis/rest/services/BuildingPermits/FeatureServer/0
+      # The layer's dataLastEditDate is 2024-01-14 and it holds nothing applied after
+      # 2023-12-29. No other Carlsbad permit layer exists on ArcGIS Online (searched
+      # 2026-11-28). Remove this when a live source is found.
+      known_stale: "ArcGIS layer frozen since 2024-01-14; no replacement published"
       date_field: AppliedDate
       field_map:
         permit_no: PermitNum
