@@ -246,6 +246,10 @@ def _call_claude(prompt, max_retries=2, schema=None):
     burning API credits on batch extraction.
     """
     cmd, env = claude_p_command()
+    # Each chunk is sent once, so caching it only adds the 1-hour cache-write
+    # premium. Measured 2026-11-28 on one 62KB chunk: $0.138 cached, $0.079
+    # uncached, same record. Extraction only: claude_local_call reuses context.
+    env["DISABLE_PROMPT_CACHING"] = "1"
     if schema:
         cmd += ["--json-schema", json.dumps(schema)]
     for attempt in range(max_retries + 1):
