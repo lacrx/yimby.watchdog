@@ -112,6 +112,27 @@ def predict_relevance(text, filename=""):
     return False, 0.1
 
 
+# Measured 2026-11-28 over 3,265 extraction calls: chunks at or above 75%
+# digits and number punctuation (traffic count printouts, investment tables)
+# took 373 calls and yielded no housing item, vote or council position, and
+# 15 fiscal rows. At 70% the skip starts losing housing items.
+NUMERIC_CHUNK_RATIO = 0.75
+_NUMERIC_CHARS = set("0123456789.,:-%$/()")
+
+
+def numeric_ratio(text):
+    """Share of non-whitespace characters that are digits or number punctuation."""
+    chars = [c for c in text if not c.isspace()]
+    if not chars:
+        return 0.0
+    return sum(c in _NUMERIC_CHARS for c in chars) / len(chars)
+
+
+def is_numeric_chunk(text):
+    """True for a chunk that is a table of numbers, not worth an LLM call."""
+    return numeric_ratio(text) >= NUMERIC_CHUNK_RATIO
+
+
 def should_extract(text, filename=""):
     """Returns True if document should be sent to LLM extraction."""
     extract, _ = predict_relevance(text, filename)
