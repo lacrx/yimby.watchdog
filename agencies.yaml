@@ -43,9 +43,13 @@ agencies:
     deep_fetch: true
     permits:
       platform: etrakit
-      # The city moved eTRAKiT here on 2026-11-24; its own eTRAKiT page links to it.
-      # The old etrakit.cityofoceanside.com box still answers, with crw's cert, and
-      # needed a tls_sha256 pin from PR #3 until this change.
+      # crw is the public name the city has linked to since at least 2025-03: the same
+      # eTRAKiT behind Sucuri's WAF (since at least 2023-01), which forwards to the
+      # origin server that etrakit.cityofoceanside.com names directly. On 2026-11-24
+      # the origin got a Let's Encrypt cert for crw, which broke the direct name.
+      # etrakit.oceansideca.org/eTRAKiT is a newer build on a separate database,
+      # behind on status changes (checked 2026-11-28); do not switch to it until the
+      # city links to it.
       base_url: https://crw.cityofoceanside.com/etrakit3
     enabled: true
 
