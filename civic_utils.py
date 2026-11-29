@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import time
 import traceback
 import zipfile
@@ -43,7 +44,44 @@ if ENV_FILE.exists():
         line = line.strip()
         if line and not line.startswith("#") and "=" in line:
             k, v = line.split("=", 1)
-            os.environ.setdefault(k.strip(), v.strip())
+            os.environ.setdefault(k.strip(), v.strip().strip("\"'"))
+
+def _init_error_tracking():
+    """Send errors to the factory's GlitchTip (github.com/lacrx/factory) when SENTRY_DSN is
+    set, from .env or the environment. Every pipeline script imports this module, so this
+    is the one place to start it. Never raises: error reporting must not stop a scrape.
+
+    Scraped page text can land in an exception message, and the factory treats every event
+    as untrusted. Locals are not sent, because a frame can hold a whole downloaded page.
+    """
+    dsn = os.environ.get("SENTRY_DSN", "").strip()
+    if not dsn:
+        return False
+    # The SDK prints a setup checklist hint to stderr on every start, once per cron run.
+    os.environ.setdefault("SENTRY_AGENT_HINTS", "0")
+    try:
+        import sentry_sdk
+
+        sentry_sdk.init(
+            dsn=dsn,
+            environment=os.environ.get("SENTRY_ENVIRONMENT", "production"),
+            data_collection={"user_info": False, "http_bodies": [], "stack_frame_variables": False},
+            traces_sample_rate=None,
+            # Probing for every auto-enabling integration (boto3, requests, ...) took 1.4s per
+            # process on 2026-11-29, and a pipeline run starts hundreds of short processes.
+            # The core ones (excepthook, logging breadcrumbs, dedupe) are still on.
+            auto_enabling_integrations=False,
+            # A scrape that failed exits while GlitchTip may be down; wait at most 1s for it.
+            shutdown_timeout=1,
+        )
+    except Exception as exc:
+        # Once per process, on stderr, which cron mails into the pipeline log.
+        print(f"civic_utils: error tracking not started: {exc}", file=sys.stderr)
+        return False
+    return True
+
+
+ERROR_TRACKING = _init_error_tracking()
 
 REPO_ROOT = Path(__file__).resolve().parent
 DATA_DIR = Path(os.environ.get("WATCHDOG_DATA_DIR", str(REPO_ROOT / "data")))
@@ -855,7 +893,34 @@ def log_failure(agency, phase, **fields):
     }
     entry.update({k: v for k, v in fields.items() if v not in (None, "")})
     _append_jsonl(ERRORS_LOG, entry)
+    _report_failure(entry)
     return entry
+
+
+def failure_fingerprint(entry):
+    """One GlitchTip issue per agency and phase. The message carries a URL or a status that
+    changes every run, and grouping on it would file the same broken scraper many times."""
+    return ["agency_failed", entry.get("agency") or "-", entry.get("phase") or "-"]
+
+
+def _report_failure(entry):
+    if not ERROR_TRACKING:
+        return
+    try:
+        import sentry_sdk
+
+        with sentry_sdk.new_scope() as scope:
+            scope.fingerprint = failure_fingerprint(entry)
+            scope.set_tag("agency", entry.get("agency") or "-")
+            scope.set_tag("phase", entry.get("phase") or "-")
+            scope.set_context("failure", {k: str(v)[:500] for k, v in entry.items()})
+            detail = entry.get("msg") or entry.get("error") or entry.get("status") or ""
+            sentry_sdk.capture_message(
+                f"{entry.get('agency') or '?'} {entry.get('phase') or '?'} failed: {str(detail)[:200]}",
+                level="error",
+            )
+    except Exception:
+        pass
 
 
 def _redact_headers(headers):
