@@ -210,6 +210,12 @@ data "aws_iam_policy_document" "deployer_permissions" {
       "cloudfront:TagResource",
       "cloudfront:UntagResource",
       "cloudfront:ListTagsForResource",
+      # urbanist.bot's reports site sets its CSP through a response headers policy.
+      # AWS takes no resource ARN for Create, so the statement stays on "*".
+      "cloudfront:CreateResponseHeadersPolicy",
+      "cloudfront:GetResponseHeadersPolicy",
+      "cloudfront:UpdateResponseHeadersPolicy",
+      "cloudfront:DeleteResponseHeadersPolicy",
     ]
     resources = ["*"]
   }
