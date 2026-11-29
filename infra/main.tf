@@ -16,9 +16,11 @@ terraform {
   # }
 }
 
+# Run as lacrx, not as civic-deployer. This root owns civic-deployer's own
+# policy and the boundary on it, and the deployer is denied changing both.
 provider "aws" {
   region  = var.aws_region
-  profile = "civic"
+  profile = "default"
 
   default_tags {
     tags = {

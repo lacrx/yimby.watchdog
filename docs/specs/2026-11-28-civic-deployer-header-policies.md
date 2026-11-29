@@ -41,6 +41,9 @@ of the before and after documents showed the four added actions and nothing else
 
 ## Known drift, not fixed here
 
+Fixed the same day by `2026-11-28-deployer-boundary-and-drift.md`. The text below is the
+record of what it found.
+
 `terraform.tfstate` tracks `aws_iam_role.watchdog_deployer` but not
 `aws_iam_role_policy.watchdog_deployer_permissions`. The live policy also has `DynamoDB`,
 `SES` and `SecretsManager` statements that `iam.tf` lacks. A `terraform apply` in this

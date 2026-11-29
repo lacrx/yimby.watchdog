@@ -1,3 +1,9 @@
+variable "enable_schedules" {
+  description = "Create the EventBridge schedules that run the Lambda pipeline"
+  type        = bool
+  default     = false
+}
+
 variable "aws_region" {
   description = "AWS region for all resources"
   type        = string
