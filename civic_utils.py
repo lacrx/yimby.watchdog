@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import time
 import traceback
 import zipfile
@@ -43,7 +44,7 @@ if ENV_FILE.exists():
         line = line.strip()
         if line and not line.startswith("#") and "=" in line:
             k, v = line.split("=", 1)
-            os.environ.setdefault(k.strip(), v.strip())
+            os.environ.setdefault(k.strip(), v.strip().strip("\"'"))
 
 def _init_error_tracking():
     """Send errors to the factory's GlitchTip (github.com/lacrx/factory) when SENTRY_DSN is
@@ -66,8 +67,16 @@ def _init_error_tracking():
             environment=os.environ.get("SENTRY_ENVIRONMENT", "production"),
             data_collection={"user_info": False, "http_bodies": [], "stack_frame_variables": False},
             traces_sample_rate=None,
+            # Probing for every auto-enabling integration (boto3, requests, ...) took 1.4s per
+            # process on 2026-11-29, and a pipeline run starts hundreds of short processes.
+            # The core ones (excepthook, logging breadcrumbs, dedupe) are still on.
+            auto_enabling_integrations=False,
+            # A scrape that failed exits while GlitchTip may be down; wait at most 1s for it.
+            shutdown_timeout=1,
         )
-    except Exception:
+    except Exception as exc:
+        # Once per process, on stderr, which cron mails into the pipeline log.
+        print(f"civic_utils: error tracking not started: {exc}", file=sys.stderr)
         return False
     return True
 
