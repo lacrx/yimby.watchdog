@@ -9,8 +9,9 @@ data "aws_iam_policy_document" "lambda_assume" {
 }
 
 resource "aws_iam_role" "lambda_execution" {
-  name               = "${var.project}-lambda"
-  assume_role_policy = data.aws_iam_policy_document.lambda_assume.json
+  name                 = "${var.project}-lambda"
+  assume_role_policy   = data.aws_iam_policy_document.lambda_assume.json
+  permissions_boundary = aws_iam_policy.workload_boundary.arn
 }
 
 data "aws_iam_policy_document" "lambda_permissions" {
@@ -61,6 +62,9 @@ resource "aws_iam_role_policy" "lambda_permissions" {
 
 # ── Deployer role (human/CI — build, push, terraform apply) ───────────
 
+# Only lacrx may assume it. GitHub OIDC trust was removed on 2026-11-28: its
+# subject patterns (repo:lacrx*/...) matched any GitHub account whose name
+# starts with lacrx, and no workflow had used it since 2026-10-29.
 data "aws_iam_policy_document" "deployer_assume" {
   statement {
     actions = ["sts:AssumeRole"]
@@ -71,6 +75,59 @@ data "aws_iam_policy_document" "deployer_assume" {
   }
 }
 
+locals {
+  account = data.aws_caller_identity.current.account_id
+  # Roles the deployer may create and manage. Every one must carry the boundary.
+  workload_roles = [
+    "arn:aws:iam::${local.account}:role/civic-*",
+    "arn:aws:iam::${local.account}:role/yimby-watchdog-*",
+    "arn:aws:iam::${local.account}:role/stoside-*",
+    "arn:aws:iam::${local.account}:role/newsletter-*",
+  ]
+  boundary_name = "civic-workload-boundary"
+  boundary_arn  = "arn:aws:iam::${local.account}:policy/${local.boundary_name}"
+}
+
+# ── Permissions boundary for every role the deployer makes ─────────────
+#
+# A boundary caps what a role can do, whatever policies are attached to it.
+# The deployer can only create or change a role that carries this boundary,
+# so attaching AdministratorAccess to a new civic-* role buys nothing.
+# It covers what the Lambda and scheduler roles actually use, and no IAM.
+data "aws_iam_policy_document" "workload_boundary" {
+  statement {
+    sid = "WorkloadServices"
+    actions = [
+      "s3:GetObject",
+      "s3:PutObject",
+      "s3:DeleteObject",
+      "s3:ListBucket",
+      "logs:CreateLogGroup",
+      "logs:CreateLogStream",
+      "logs:PutLogEvents",
+      "ssm:GetParameter",
+      "ssm:GetParameters",
+      "ssm:GetParametersByPath",
+      "lambda:InvokeFunction",
+      "dynamodb:GetItem",
+      "dynamodb:PutItem",
+      "dynamodb:UpdateItem",
+      "dynamodb:DeleteItem",
+      "dynamodb:Query",
+      "ses:SendEmail",
+      "ses:SendRawEmail",
+      "kms:Decrypt",
+    ]
+    resources = ["*"]
+  }
+}
+
+resource "aws_iam_policy" "workload_boundary" {
+  name        = local.boundary_name
+  description = "Ceiling for roles civic-deployer creates. Contains no IAM or STS."
+  policy      = data.aws_iam_policy_document.workload_boundary.json
+}
+
 resource "aws_iam_role" "watchdog_deployer" {
   name                 = "civic-deployer"
   description          = "Unified deploy role for civic monitoring projects"
@@ -78,6 +135,9 @@ resource "aws_iam_role" "watchdog_deployer" {
   max_session_duration = 3600
 }
 
+# Matches the live civic-deploy policy as of 2026-11-28, which had drifted
+# from this file (lacrx-pages, the older name prefixes, DynamoDB, SES and
+# SecretsManager were live but missing here). The IAM statements are new.
 data "aws_iam_policy_document" "deployer_permissions" {
   # S3 — data buckets (both projects)
   statement {
@@ -88,6 +148,8 @@ data "aws_iam_policy_document" "deployer_permissions" {
       "arn:aws:s3:::yimby-watchdog-*/*",
       "arn:aws:s3:::stoside-*",
       "arn:aws:s3:::stoside-*/*",
+      "arn:aws:s3:::lacrx-pages",
+      "arn:aws:s3:::lacrx-pages/*",
     ]
   }
 
@@ -96,7 +158,8 @@ data "aws_iam_policy_document" "deployer_permissions" {
     sid     = "ECR"
     actions = ["ecr:*"]
     resources = [
-      "arn:aws:ecr:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:repository/civic-watchdog*",
+      "arn:aws:ecr:us-west-2:${local.account}:repository/yimby-watchdog*",
+      "arn:aws:ecr:us-west-2:${local.account}:repository/civic-watchdog*",
     ]
   }
 
@@ -111,7 +174,8 @@ data "aws_iam_policy_document" "deployer_permissions" {
     sid     = "LambdaWest"
     actions = ["lambda:*"]
     resources = [
-      "arn:aws:lambda:us-west-2:${data.aws_caller_identity.current.account_id}:function:civic-watchdog-*",
+      "arn:aws:lambda:us-west-2:${local.account}:function:yimby-watchdog-*",
+      "arn:aws:lambda:us-west-2:${local.account}:function:civic-watchdog-*",
     ]
   }
 
@@ -119,33 +183,95 @@ data "aws_iam_policy_document" "deployer_permissions" {
     sid     = "LambdaEast"
     actions = ["lambda:*"]
     resources = [
-      "arn:aws:lambda:us-east-1:${data.aws_caller_identity.current.account_id}:function:civic-data-*",
-      "arn:aws:lambda:us-east-1:${data.aws_caller_identity.current.account_id}:layer:civic-data-*",
-      "arn:aws:lambda:us-east-1:${data.aws_caller_identity.current.account_id}:layer:civic-data-*:*",
+      "arn:aws:lambda:us-east-1:${local.account}:function:stoside-data-*",
+      "arn:aws:lambda:us-east-1:${local.account}:function:civic-data-*",
+      "arn:aws:lambda:us-east-1:${local.account}:function:newsletter-*",
+      "arn:aws:lambda:us-east-1:${local.account}:layer:stoside-data-*",
+      "arn:aws:lambda:us-east-1:${local.account}:layer:stoside-data-*:*",
+      "arn:aws:lambda:us-east-1:${local.account}:layer:civic-data-*",
+      "arn:aws:lambda:us-east-1:${local.account}:layer:civic-data-*:*",
     ]
   }
 
-  # IAM — manage project roles + self
+  # IAM, read: free on the workload roles.
   statement {
-    sid = "IAM"
+    sid = "IAMRead"
     actions = [
-      "iam:CreateRole",
-      "iam:DeleteRole",
       "iam:GetRole",
-      "iam:PassRole",
-      "iam:PutRolePolicy",
-      "iam:DeleteRolePolicy",
       "iam:GetRolePolicy",
       "iam:ListRolePolicies",
       "iam:ListAttachedRolePolicies",
-      "iam:AttachRolePolicy",
-      "iam:DetachRolePolicy",
       "iam:ListInstanceProfilesForRole",
-      "iam:TagRole",
       "iam:ListRoleTags",
     ]
+    resources = local.workload_roles
+  }
+
+  # IAM, write: only on a role that carries the boundary. CreateRole fails
+  # unless the request sets it, and the rest fail on a role without it.
+  statement {
+    sid = "IAMWriteBounded"
+    actions = [
+      "iam:CreateRole",
+      "iam:DeleteRole",
+      "iam:PutRolePolicy",
+      "iam:DeleteRolePolicy",
+      "iam:AttachRolePolicy",
+      "iam:DetachRolePolicy",
+      "iam:UpdateAssumeRolePolicy",
+      "iam:PutRolePermissionsBoundary",
+    ]
+    resources = local.workload_roles
+    condition {
+      test     = "StringEquals"
+      variable = "iam:PermissionsBoundary"
+      values   = [local.boundary_arn]
+    }
+  }
+
+  # TagRole has no boundary condition key. Tags grant nothing here.
+  statement {
+    sid       = "IAMTag"
+    actions   = ["iam:TagRole", "iam:UntagRole"]
+    resources = local.workload_roles
+  }
+
+  # PassRole has no boundary key either, so it is held to the two services
+  # that run these roles. A passed role is still capped by its boundary.
+  statement {
+    sid       = "IAMPass"
+    actions   = ["iam:PassRole"]
+    resources = local.workload_roles
+    condition {
+      test     = "StringEquals"
+      variable = "iam:PassedToService"
+      values   = ["lambda.amazonaws.com", "scheduler.amazonaws.com"]
+    }
+  }
+
+  # The deployer cannot loosen itself or the ceiling. civic-deployer matches
+  # role/civic-*, so without this it could rewrite its own policy.
+  statement {
+    sid    = "ProtectDeployerAndBoundary"
+    effect = "Deny"
+    actions = [
+      "iam:CreatePolicyVersion",
+      "iam:DeletePolicy",
+      "iam:DeletePolicyVersion",
+      "iam:SetDefaultPolicyVersion",
+      "iam:PutRolePolicy",
+      "iam:DeleteRolePolicy",
+      "iam:AttachRolePolicy",
+      "iam:DetachRolePolicy",
+      "iam:UpdateAssumeRolePolicy",
+      "iam:PutRolePermissionsBoundary",
+      "iam:DeleteRolePermissionsBoundary",
+      "iam:DeleteRole",
+      "iam:UpdateRole",
+    ]
     resources = [
-      "arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/civic-*",
+      "arn:aws:iam::${local.account}:role/civic-deployer",
+      local.boundary_arn,
     ]
   }
 
@@ -166,7 +292,8 @@ data "aws_iam_policy_document" "deployer_permissions" {
     sid     = "Scheduler"
     actions = ["scheduler:*"]
     resources = [
-      "arn:aws:scheduler:us-west-2:${data.aws_caller_identity.current.account_id}:schedule/default/civic-watchdog-*",
+      "arn:aws:scheduler:us-west-2:${local.account}:schedule/default/yimby-watchdog-*",
+      "arn:aws:scheduler:us-west-2:${local.account}:schedule/default/civic-watchdog-*",
     ]
   }
 
@@ -175,8 +302,11 @@ data "aws_iam_policy_document" "deployer_permissions" {
     sid     = "Logs"
     actions = ["logs:*"]
     resources = [
-      "arn:aws:logs:us-west-2:${data.aws_caller_identity.current.account_id}:log-group:/aws/lambda/civic-watchdog-*",
-      "arn:aws:logs:us-east-1:${data.aws_caller_identity.current.account_id}:log-group:/aws/lambda/civic-data-*",
+      "arn:aws:logs:us-west-2:${local.account}:log-group:/aws/lambda/yimby-watchdog-*",
+      "arn:aws:logs:us-west-2:${local.account}:log-group:/aws/lambda/civic-watchdog-*",
+      "arn:aws:logs:us-east-1:${local.account}:log-group:/aws/lambda/stoside-data-*",
+      "arn:aws:logs:us-east-1:${local.account}:log-group:/aws/lambda/civic-data-*",
+      "arn:aws:logs:us-east-1:${local.account}:log-group:/aws/lambda/newsletter-*",
     ]
   }
 
@@ -190,7 +320,10 @@ data "aws_iam_policy_document" "deployer_permissions" {
       "apigateway:PATCH",
       "apigateway:DELETE",
     ]
-    resources = ["arn:aws:apigateway:us-east-1::/apis/*"]
+    resources = [
+      "arn:aws:apigateway:us-east-1::/apis",
+      "arn:aws:apigateway:us-east-1::/apis/*",
+    ]
   }
 
   # CloudFront
@@ -228,6 +361,43 @@ data "aws_iam_policy_document" "deployer_permissions" {
       "arn:aws:s3:::stoside-terraform-state",
       "arn:aws:s3:::stoside-terraform-state/*",
     ]
+  }
+
+  statement {
+    sid     = "DynamoDB"
+    actions = ["dynamodb:*"]
+    resources = [
+      "arn:aws:dynamodb:us-east-1:${local.account}:table/terraform-*",
+      "arn:aws:dynamodb:us-east-1:${local.account}:table/newsletter-*",
+      "arn:aws:dynamodb:us-east-1:${local.account}:table/newsletter-*/index/*",
+    ]
+  }
+
+  statement {
+    sid = "SES"
+    actions = [
+      "ses:VerifyDomainIdentity",
+      "ses:VerifyDomainDkim",
+      "ses:GetIdentityVerificationAttributes",
+      "ses:GetIdentityDkimAttributes",
+      "ses:DeleteIdentity",
+      "ses:SendEmail",
+      "ses:SendRawEmail",
+      "ses:PutAccountDetails",
+      "ses:GetAccount",
+    ]
+    resources = ["*"]
+  }
+
+  statement {
+    sid = "SecretsManager"
+    actions = [
+      "secretsmanager:GetSecretValue",
+      "secretsmanager:PutSecretValue",
+      "secretsmanager:DescribeSecret",
+      "secretsmanager:CreateSecret",
+    ]
+    resources = ["arn:aws:secretsmanager:us-west-2:${local.account}:secret:personal/*"]
   }
 }
 

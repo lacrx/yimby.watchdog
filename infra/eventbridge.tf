@@ -1,4 +1,7 @@
+# Off by default: split mode is designed, not deployed (CLAUDE.md), and no
+# schedule exists live. Set enable_schedules = true to turn the Lambda runs on.
 resource "aws_scheduler_schedule" "nightly" {
+  count      = var.enable_schedules ? 1 : 0
   name       = "${var.project}-nightly"
   group_name = "default"
 
@@ -17,6 +20,7 @@ resource "aws_scheduler_schedule" "nightly" {
 }
 
 resource "aws_scheduler_schedule" "afternoon" {
+  count      = var.enable_schedules ? 1 : 0
   name       = "${var.project}-afternoon"
   group_name = "default"
 
@@ -46,8 +50,9 @@ data "aws_iam_policy_document" "eventbridge_assume" {
 }
 
 resource "aws_iam_role" "eventbridge_invoke" {
-  name               = "${var.project}-eventbridge"
-  assume_role_policy = data.aws_iam_policy_document.eventbridge_assume.json
+  name                 = "${var.project}-eventbridge"
+  assume_role_policy   = data.aws_iam_policy_document.eventbridge_assume.json
+  permissions_boundary = aws_iam_policy.workload_boundary.arn
 }
 
 data "aws_iam_policy_document" "eventbridge_invoke_lambda" {
