@@ -252,20 +252,22 @@ def enrich_downtown():
     cached = 0
     for rec in records:
         apn = rec.get("apn", "")
-        if apn and apn in apn_cache:
+        if apn and apn in apn_cache and not apn_cache[apn].get("error"):
             entry = apn_cache[apn]
             rec["zones"] = entry.get("zones", [])
             rec["is_downtown"] = entry.get("is_downtown", False)
             cached += 1
-        elif apn:
+        elif apn and apn not in apn_cache:
             need_apn_lookup.append(rec)
         else:
+            # No APN, or the city GIS has no such parcel: use the filing's own
+            # coordinates. Without them the answer is unknown, not False.
             lat, lon = rec.get("latitude"), rec.get("longitude")
             if lat and lon:
                 need_latlon_lookup.append(rec)
             else:
                 rec["zones"] = []
-                rec["is_downtown"] = False
+                rec["is_downtown"] = None
 
     # Deduplicate APNs
     unique_apns = list(dict.fromkeys(r["apn"] for r in need_apn_lookup))
@@ -299,6 +301,9 @@ def enrich_downtown():
         result = apn_results.get(rec["apn"], {})
         if result.get("error") == "parcel_not_found" and rec.get("latitude") and rec.get("longitude"):
             need_latlon_lookup.append(rec)
+        elif result.get("error"):
+            rec["zones"] = []
+            rec["is_downtown"] = None
         else:
             rec["zones"] = result.get("zones", [])
             rec["is_downtown"] = result.get("is_downtown", False)
@@ -310,7 +315,7 @@ def enrich_downtown():
         lat, lon = rec.get("latitude"), rec.get("longitude")
         if not lat or not lon or (lat == 0 and lon == 0):
             rec["zones"] = []
-            rec["is_downtown"] = False
+            rec["is_downtown"] = None
             continue
         key = f"{lat:.6f},{lon:.6f}"
         if key not in seen_coords:
@@ -337,7 +342,8 @@ def enrich_downtown():
         result = seen_coords.get(key, {})
         if result:
             rec["zones"] = result.get("zones", [])
-            rec["is_downtown"] = result.get("is_downtown", False)
+            # No zone back (a GIS error, or a point off the zoning map) is unknown.
+            rec["is_downtown"] = True if result.get("is_downtown") else (False if rec["zones"] else None)
 
     # Save updated APN cache
     from pathlib import Path as _P
@@ -348,7 +354,8 @@ def enrich_downtown():
     APR_FILE.write_text(json.dumps(records, indent=2))
 
     downtown = sum(1 for r in records if r.get("is_downtown"))
-    print(f"  Enriched: {downtown} downtown, {len(records) - downtown} non-downtown")
+    unknown = sum(1 for r in records if r.get("is_downtown") is None)
+    print(f"  Enriched: {downtown} downtown, {len(records) - downtown - unknown} non-downtown, {unknown} unknown")
     return records
 
 

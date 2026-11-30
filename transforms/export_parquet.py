@@ -208,7 +208,7 @@ def build_permits_table(permits, project_index, parcel_addrs, parcel_zones):
                 height = str(h)
         columns["max_density"].append(density)
         columns["max_height"].append(height)
-        columns["is_downtown"].append(bool(p.get("is_downtown")))
+        columns["is_downtown"].append(downtown_or_null(p))
         columns["project_id"].append(project_index.get(p.get("permit_no", ""), ""))
 
     if addr_resolved:
@@ -250,6 +250,17 @@ def build_projects_table(projects):
         columns["entitlement_refs"].append(json.dumps(refs) if refs else "")
 
     return columns
+
+
+def downtown_or_null(rec):
+    """is_downtown as True, False, or None when nothing placed the record.
+
+    A permit with no APN, or one the city GIS cannot find, is unknown. Writing
+    False for those made 2020-24, where most permits lack an APN, read as
+    almost nothing downtown.
+    """
+    v = rec.get("is_downtown")
+    return None if v is None else bool(v)
 
 
 def apr_is_enriched(records):
@@ -301,7 +312,7 @@ def build_apr_table():
         columns["sb35"].append(r.get("app_submitted_sb35", ""))
         columns["latitude"].append(r.get("latitude") or 0.0)
         columns["longitude"].append(r.get("longitude") or 0.0)
-        columns["is_downtown"].append(bool(r.get("is_downtown")))
+        columns["is_downtown"].append(downtown_or_null(r))
         columns["zones"].append(",".join(r.get("zones", [])))
         columns["has_building_permit"].append(bool(r.get("has_building_permit")))
         columns["match_method"].append(r.get("match_method", "") or "")
