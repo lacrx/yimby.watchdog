@@ -609,9 +609,8 @@ if [ "$ZONE_RC" -ne 0 ]; then log_phase_error "Zone enrichment" "$ZONE_RC" "" ""
 # ── 2b.2: HCD APR filings (monthly — runs on 1st of each month) ──
 if [ "$(date +%d)" = "01" ]; then
     log "Monthly APR refresh..."
-    if python3 loaders/hcd_apr.py download >> data/hcd-apr.log 2>&1 && \
-       python3 loaders/hcd_apr.py enrich  >> data/hcd-apr.log 2>&1 && \
-       python3 loaders/hcd_apr.py crossref >> data/hcd-apr.log 2>&1; then
+    # download runs enrich and crossref itself.
+    if python3 loaders/hcd_apr.py download >> data/hcd-apr.log 2>&1; then
         log "APR download + enrich + crossref done."
     else
         phase_warning "APR refresh failed. Continuing pipeline." "APR refresh" 1 data/hcd-apr.log

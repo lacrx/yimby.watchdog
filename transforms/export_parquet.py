@@ -252,12 +252,23 @@ def build_projects_table(projects):
     return columns
 
 
+def apr_is_enriched(records):
+    """True when hcd_apr.py enrich has tagged the records (every one gets the key)."""
+    return any("is_downtown" in r for r in records)
+
+
 def build_apr_table():
     """Build column-oriented dict for APR filings Parquet table."""
     if not APR_FILE.exists():
         return None
 
     records = json.loads(APR_FILE.read_text())
+    if records and not apr_is_enriched(records):
+        # Publishing this would mark every filing non-downtown. Keep the last
+        # good apr_filings.parquet in S3 and let cmd_export exit nonzero.
+        print(f"  ERROR: {APR_FILE.name} has no zones/is_downtown; "
+              "run `loaders/hcd_apr.py enrich`. Skipping apr_filings.", flush=True)
+        return None
     columns = {
         "year": [], "apn": [], "street_address": [], "project_name": [],
         "tracking_id": [], "unit_cat": [], "tenure": [],
@@ -562,6 +573,7 @@ def cmd_export(args):
     parcel_zones = load_parcel_zoning()
 
     apr_cols = build_apr_table()
+    apr_skipped = apr_cols is None and APR_FILE.exists()
     apr_count = len(apr_cols["year"]) if apr_cols else 0
     housing_cols = build_housing_projects_table(parcel_addrs, parcel_zones)
     housing_count = len(housing_cols["project_id"]) if housing_cols else 0
@@ -607,6 +619,8 @@ def cmd_export(args):
 
     if args.local_only:
         print(f"\nLocal export complete → {EXPORTS_DIR}/")
+        if apr_skipped:
+            sys.exit("apr_filings.parquet not exported: APR records are not enriched.")
         return
 
     print("\nUploading to S3...", flush=True)
@@ -625,6 +639,9 @@ def cmd_export(args):
     except Exception as e:
         print(f"\nS3 upload failed: {e}")
         print(f"Local files available at {EXPORTS_DIR}/")
+
+    if apr_skipped:
+        sys.exit("apr_filings.parquet not exported: APR records are not enriched.")
 
 
 def main():

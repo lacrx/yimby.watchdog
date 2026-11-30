@@ -7,7 +7,7 @@ identifies downtown (D-District) projects via Oceanside GIS, and cross-
 references with eTRAKit building permits by APN.
 
 Usage:
-    python hcd_apr.py download                # download + filter to Oceanside
+    python hcd_apr.py download                # download + filter to Oceanside, then enrich + crossref
     python hcd_apr.py enrich                  # tag downtown via GIS identify
     python hcd_apr.py crossref                # cross-reference with eTRAKit
     python hcd_apr.py stats                   # show filing summary
@@ -584,7 +584,7 @@ def main():
     parser = argparse.ArgumentParser(description="HCD APR Table A loader")
     sub = parser.add_subparsers(dest="command")
 
-    sub.add_parser("download", help="Download + filter APR Table A to Oceanside")
+    sub.add_parser("download", help="Download + filter APR Table A to Oceanside, then enrich + crossref")
     sub.add_parser("enrich", help="Tag downtown via GIS identify")
     sub.add_parser("crossref", help="Cross-reference with eTRAKit permits")
 
@@ -594,7 +594,13 @@ def main():
     args = parser.parse_args()
 
     if args.command == "download":
+        # A bare download writes records with no zones or is_downtown, and the
+        # nightly export publishes whatever the file holds. On 2026-11-01 a lone
+        # download left apr_filings.parquet with every row non-downtown for a
+        # month. So download always finishes the job.
         download_apr()
+        enrich_downtown()
+        crossref_etrakit()
     elif args.command == "enrich":
         enrich_downtown()
     elif args.command == "crossref":
