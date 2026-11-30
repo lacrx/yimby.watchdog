@@ -75,6 +75,22 @@ aws s3 cp "s3://$BUCKET/pipeline/pending-extraction.json" data/pipeline/ --quiet
 # ── Step 2.5: Log cost tally before extraction ──
 python3 transforms/extract_structured.py --tally
 
+# A failed extraction queue goes to GlitchTip (not errors.jsonl: the doctor judges a run by
+# its scrapers, and extraction retries the same meetings next run). Never fails the caller.
+report_extract() {
+    python3 -m civic_log report --phase "$1" --rc "$2" 2>/dev/null || true
+}
+
+# Exit 2 is the session limit, an expected stop, not a failure.
+cold_done() {
+    if [ "$1" -ne 0 ] && [ "$1" -ne 2 ]; then
+        log "WARNING: Cold extraction failed (exit $1)"
+        report_extract "cold extraction" "$1"
+    else
+        log "Cold extraction done."
+    fi
+}
+
 # ── Step 3a: Hot extraction — recent meetings, must complete ──
 EXTRACT_BEFORE=$(find data/structured -name '*.json' 2>/dev/null | wc -l)
 
@@ -89,6 +105,7 @@ if [ "$HOT_RC" -eq 2 ]; then
     log "Hot extraction hit session limit — skipping cold queue."
 elif [ "$HOT_RC" -ne 0 ]; then
     log "WARNING: Hot extraction failed (exit $HOT_RC)"
+    report_extract "hot extraction" "$HOT_RC"
 fi
 log "Hot extraction done: $HOT_EXTRACTIONS new."
 
@@ -97,15 +114,17 @@ if [ "$HOT_RC" -eq 0 ] && [ -n "$EXTRACT_CUTOFF" ]; then
     CURRENT_HOUR=$(date +%H)
     if [ "$CURRENT_HOUR" -lt "$EXTRACT_CUTOFF" ]; then
         log "Cold extraction (backlog, until ${EXTRACT_CUTOFF}:00)..."
-        python3 transforms/extract_structured.py --queue cold --stop-at "$EXTRACT_CUTOFF" --agency carlsbad $FORCE || true
-        log "Cold extraction done."
+        COLD_RC=0
+        python3 transforms/extract_structured.py --queue cold --stop-at "$EXTRACT_CUTOFF" --agency carlsbad $FORCE || COLD_RC=$?
+        cold_done "$COLD_RC"
     else
         log "No time remaining for cold extraction."
     fi
 elif [ "$HOT_RC" -eq 0 ] && [ -z "$EXTRACT_CUTOFF" ]; then
     log "Cold extraction (backlog, limit 50)..."
-    python3 transforms/extract_structured.py --queue cold --limit 50 --agency carlsbad $FORCE || true
-    log "Cold extraction done."
+    COLD_RC=0
+    python3 transforms/extract_structured.py --queue cold --limit 50 --agency carlsbad $FORCE || COLD_RC=$?
+    cold_done "$COLD_RC"
 fi
 
 EXTRACT_AFTER=$(find data/structured -name '*.json' 2>/dev/null | wc -l)
