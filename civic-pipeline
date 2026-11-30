@@ -602,7 +602,7 @@ log "Permit project grouping done."
 # ── 2b.1: Enrich permits with GIS zoning data ──
 log "Enriching permits with zoning data..."
 ZONE_RC=0
-run_with_timeout python3 transforms/enrich_permits.py enrich --year "$CURRENT_YEAR" \
+run_with_timeout python3 transforms/enrich_permits.py enrich --recent \
     >> data/enrich-permits.log 2>&1 || ZONE_RC=$?
 if [ "$ZONE_RC" -ne 0 ]; then log_phase_error "Zone enrichment" "$ZONE_RC" "" "" data/enrich-permits.log; else log "Zone enrichment done."; fi
 

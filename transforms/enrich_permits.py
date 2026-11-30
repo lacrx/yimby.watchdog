@@ -9,11 +9,14 @@ Results are cached in data/reference/apn-zones.json to avoid re-querying.
 Usage:
     python enrich_permits.py                   # enrich current year
     python enrich_permits.py --year 2025       # specific year
+    python enrich_permits.py --recent          # this year, and last year in January
     python enrich_permits.py --all-years       # all years
     python enrich_permits.py --refresh         # re-query GIS for cached APNs
     python enrich_permits.py --stats           # show enrichment coverage
 
 Output: zone_code + is_downtown written back to permit JSONL files.
+        is_downtown is None when the city GIS has no such parcel: unknown,
+        which a False would misreport as "not downtown".
         APN→zone cache at data/reference/apn-zones.json.
 """
 
@@ -198,7 +201,7 @@ def enrich_year(year, cache, session, refresh=False):
             zones = entry.get("zones", [])
             d_zones = [z for z in zones if z.startswith("D-")]
             p["zone_code"] = d_zones[0] if d_zones else (zones[0] if zones else "")
-            p["is_downtown"] = entry.get("is_downtown", False)
+            p["is_downtown"] = None if entry.get("error") else entry.get("is_downtown", False)
             enriched += 1
 
     with open(pf, "w") as f:
@@ -216,8 +219,14 @@ def cmd_enrich(args):
     session = requests.Session()
     session.headers["User-Agent"] = UA
 
+    now = datetime.now()
     if args.all_years:
-        years = list(range(2020, datetime.now().year + 1))
+        years = list(range(2020, now.year + 1))
+    elif args.recent:
+        # January also finishes last year: permits filed in late December get
+        # their APNs after the year rolls, and nothing else re-enriches them.
+        # 2025 sat untagged for all of 2026 this way.
+        years = ([now.year - 1] if now.month == 1 else []) + [now.year]
     else:
         years = [args.year]
 
@@ -266,6 +275,8 @@ def main():
     enrich_p = sub.add_parser("enrich", help="Enrich permits with zone data")
     enrich_p.add_argument("--year", type=int, default=datetime.now().year)
     enrich_p.add_argument("--all-years", action="store_true")
+    enrich_p.add_argument("--recent", action="store_true",
+                          help="This year, plus last year during January")
     enrich_p.add_argument("--refresh", action="store_true", help="Re-query GIS for cached APNs")
 
     stats_p = sub.add_parser("stats", help="Show enrichment coverage")
