@@ -706,8 +706,71 @@ def cmd_enrich(args):
             if failed and len(failed) == len(needs_enrichment) else None)
 
 
+def backfill_candidates(permits, all_types=False, housing_only=False):
+    """Permits to re-fetch for an APN: none yet, and not already checked."""
+    if all_types:
+        wanted = None
+    elif housing_only:
+        wanted = HOUSING_TYPES
+    else:
+        wanted = INFILL_TYPES
+    return [p for p in permits
+            if not p.get("apn") and not p.get("apn_checked")
+            and (wanted is None or p.get("type", "") in wanted)]
+
+
+def merge_into_file(path, updates):
+    """Apply {permit_no: fields} to the year file as it is on disk now.
+
+    The nightly pipeline writes these files while a long backfill runs, so the
+    file is re-read at each checkpoint rather than overwritten with the copy
+    read at start.
+    """
+    rows = read_jsonl(path)
+    for r in rows:
+        fields = updates.get(r.get("permit_no"))
+        if fields:
+            r.update({k: v for k, v in fields.items() if v or k not in r})
+    write_jsonl(path, rows)
+
+
+class PoliteDelay:
+    """Delay between requests that backs off when the server struggles.
+
+    Doubles (up to `cap`) after an error or a slow answer and relaxes back
+    toward `base` after a run of quick ones. Jitter keeps the requests from
+    landing on a fixed beat.
+    """
+
+    def __init__(self, base, cap=120.0, slow=8.0):
+        self.base, self.cap, self.slow = base, cap, slow
+        self.current = base
+        self.streak = 0
+
+    def record(self, seconds=None, error=False):
+        if error or (seconds is not None and seconds > self.slow):
+            self.current = min(self.current * 2, self.cap)
+            self.streak = 0
+        else:
+            self.streak += 1
+            if self.streak >= 20 and self.current > self.base:
+                self.current = max(self.base, self.current / 2)
+                self.streak = 0
+
+    def wait(self):
+        import random
+        time.sleep(self.current * random.uniform(0.8, 1.3))
+
+
 def cmd_backfill_apn(args):
-    """Re-fetch permits missing APNs. Faster than full enrich — skips already-enriched."""
+    """Re-fetch permits missing APNs, merging the detail page into the record.
+
+    2020-24 were scraped without the detail page, so most of their permits have
+    no APN and cannot be placed. Every fetched permit is stamped apn_checked,
+    so a stopped run resumes where it left off and a page that truly has no
+    parcel is not fetched again. Stops on --max-hours or after 10 consecutive
+    errors; the backoff in PoliteDelay is what keeps it from being blocked.
+    """
     agencies = load_agencies(enabled_only=False)
     agency_slug = args.agency
     config = agencies.get(agency_slug)
@@ -715,76 +778,72 @@ def cmd_backfill_apn(args):
         print(f"No permit config for agency '{agency_slug}'")
         sys.exit(1)
 
-    permit_config = config["permits"]
-    data_dir = agency_data_dir(agency_slug)
-    permits_dir = data_dir / "permits"
-
+    permits_dir = agency_data_dir(agency_slug) / "permits"
     years = list(range(args.start_year, args.end_year + 1)) if not args.year else [args.year]
+    deadline = time.time() + args.max_hours * 3600 if args.max_hours else None
+    today = date.today().isoformat()
 
-    session, base_url = _connect(agency_slug, permit_config)
+    session, base_url = _connect(agency_slug, config["permits"])
+    delay = PoliteDelay(args.delay)
+    failed = []
     total_backfilled = 0
+    stopped = None
 
     for year in years:
         in_file = permits_dir / f"etrakit-permits-{year}.jsonl"
-        if not in_file.exists():
+        if not in_file.exists() or stopped:
             continue
+        candidates = backfill_candidates(read_jsonl(in_file), args.all_types, args.housing_only)
+        if args.batch > 0:
+            candidates = candidates[:args.batch]
+        print(f"{year}: {len(candidates)} permits need an APN", flush=True)
 
-        permits = []
-        with open(in_file) as f:
-            for line in f:
-                if line.strip():
-                    permits.append(json.loads(line))
-
-        if args.housing_only:
-            candidates = [p for p in permits if p.get("type", "") in HOUSING_TYPES and not p.get("apn")]
-        else:
-            candidates = [p for p in permits if p.get("type", "") in INFILL_TYPES and not p.get("apn")]
-
-        if not candidates:
-            print(f"{year}: {len(permits)} permits, 0 need APN backfill")
-            continue
-
-        print(f"{year}: {len(permits)} permits, {len(candidates)} need APN backfill")
-
-        batch_size = args.batch
-        if batch_size > 0:
-            candidates = candidates[:batch_size]
-
-        permit_index = {p["permit_no"]: p for p in permits}
+        updates = {}
         backfilled = 0
-
+        consecutive_errors = 0
         for i, p in enumerate(candidates):
+            if deadline and time.time() > deadline:
+                stopped = f"--max-hours {args.max_hours} reached"
+                break
             permit_no = p["permit_no"]
+            started = time.time()
             try:
                 result = fetch_permit(session, base_url, permit_no, enrich=True)
+                consecutive_errors = 0
+                delay.record(time.time() - started)
             except Exception as e:
-                print(f"  Error on {permit_no}: {e}", flush=True)
-                time.sleep(5)
+                _request_error(agency_slug, "backfill-apn", permit_no, e, failed)
+                consecutive_errors += 1
+                delay.record(error=True)
+                print(f"  Error on {permit_no}: {e} (delay now {delay.current:.0f}s)", flush=True)
+                if consecutive_errors >= 10:
+                    stopped = f"{consecutive_errors} consecutive errors"
+                    break
+                delay.wait()
                 continue
 
-            if result and result.get("apn"):
-                permit_index[permit_no] = {**permit_index[permit_no], **result}
-                backfilled += 1
-                print(f"  {permit_no}: apn={result['apn']}", flush=True)
-            elif result:
-                permit_index[permit_no] = {**permit_index[permit_no], **result}
+            if result:
+                result["apn_checked"] = today
+                updates[permit_no] = result
+                if result.get("apn"):
+                    backfilled += 1
+            delay.wait()
 
-            time.sleep(args.delay)
+            if (i + 1) % 100 == 0:
+                print(f"  ...{i + 1}/{len(candidates)}: {backfilled} APNs found, "
+                      f"delay {delay.current:.1f}s", flush=True)
+                merge_into_file(in_file, updates)
+                updates = {}
 
-            if (i + 1) % 50 == 0:
-                print(f"  ...{i + 1}/{len(candidates)}: {backfilled} APNs found", flush=True)
-                time.sleep(2)
-                # Checkpoint: save progress every 50 permits
-                all_results = [permit_index[p["permit_no"]] for p in permits]
-                write_jsonl(in_file, all_results)
-
-        all_results = [permit_index[p["permit_no"]] for p in permits]
-        write_jsonl(in_file, all_results)
-
-        print(f"  {year}: backfilled {backfilled} APNs")
+        merge_into_file(in_file, updates)
+        print(f"  {year}: backfilled {backfilled} APNs", flush=True)
         total_backfilled += backfilled
 
     print(f"\nTotal: {total_backfilled} APNs backfilled")
+    if stopped and "errors" in stopped:
+        _exit_on_request_errors(f"backfill-apn stopped early: {stopped}; rerun to resume")
+    if stopped:
+        print(f"Stopped: {stopped}; rerun to resume.")
 
 
 def cmd_projects(args):
@@ -1006,7 +1065,9 @@ def main():
     bfill_p.add_argument("--end-year", type=int, default=datetime.now().year, help="End year for range")
     bfill_p.add_argument("--batch", type=int, default=0, help="Max permits per year (0=all)")
     bfill_p.add_argument("--housing-only", action="store_true", help="Only backfill housing types")
-    bfill_p.add_argument("--delay", type=float, default=1.0, help="Seconds between requests")
+    bfill_p.add_argument("--all-types", action="store_true", help="Every permit type, not just infill")
+    bfill_p.add_argument("--max-hours", type=float, default=0, help="Stop after this long (0=no limit)")
+    bfill_p.add_argument("--delay", type=float, default=1.5, help="Base seconds between requests")
 
     ref_p = sub.add_parser("refresh", help="Re-check status of open permits and projects")
     ref_p.add_argument("--agency", default="oceanside", help="Agency slug")
