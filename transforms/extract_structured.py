@@ -32,7 +32,8 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 from civic_utils import (all_docs_dirs, all_meetings_dirs, load_json, agency_data_dir,
-                         agency_docs_dir, load_agencies, claude_p_command)
+                         agency_docs_dir, load_agencies, claude_p_command,
+                         failure_entry, report_exception, report_failure)
 from transforms.triage import predict_relevance, is_numeric_chunk, numeric_ratio
 import config
 
@@ -1409,6 +1410,14 @@ def save_failure_state(state):
     _failure_state_path().write_text(json.dumps(state, indent=2, default=str))
 
 
+def _report_breaker(queue, error_cat, remaining):
+    """The run stops with exit 0 when the breaker trips, so the pipeline never sees it.
+    One GlitchTip issue per queue; the failure category is in the message."""
+    report_failure(failure_entry("", f"Extraction circuit breaker ({queue or 'all'})",
+                                 msg=f"{error_cat or 'unknown'}, {remaining} left",
+                                 error_category=error_cat))
+
+
 def record_failure(state, filename, error_category, queue=None, count=True,
                    safeguard=False):
     """Record a failure. count=False logs it without advancing the auto-skip
@@ -1840,6 +1849,7 @@ def cmd_extract(args):
                     if consecutive_failures >= MAX_CONSECUTIVE_FAILURES:
                         remaining = len(to_process) - i - 1
                         print(f"\n  Circuit breaker: {MAX_CONSECUTIVE_FAILURES} consecutive failures.")
+                        _report_breaker(queue, error_cat, remaining)
                         print(f"  Stopping — something is broken (auth, network, CLI).")
                         print(f"  ({success} extracted, {failed} failed, {skipped} skipped, {remaining} remaining)")
                         break
@@ -1876,11 +1886,13 @@ def cmd_extract(args):
                 i += 1
             except Exception as e:
                 print(f"ERROR: extract {sf}: {e}")
+                report_exception(e, phase="extract", queue=queue)
                 failed += 1
                 consecutive_failures += 1
                 record_failure(failure_state, sf.name, f"exception:{type(e).__name__}", queue=queue)
                 if consecutive_failures >= MAX_CONSECUTIVE_FAILURES:
                     print(f"\n  Circuit breaker: {MAX_CONSECUTIVE_FAILURES} consecutive failures.")
+                    _report_breaker(queue, f"exception:{type(e).__name__}", len(to_process) - i - 1)
                     break
                 i += 1
                 continue
@@ -1890,11 +1902,13 @@ def cmd_extract(args):
             save_failure_state(failure_state)
         except Exception as e:
             print(f"ERROR: save_failure_state: {e}")
+            report_exception(e, phase="save_failure_state")
         if success > 0:
             try:
                 rebuild_combined(STRUCTURED_DIR)
             except Exception as e:
                 print(f"ERROR: rebuild_combined: {e}")
+                report_exception(e, phase="rebuild_combined")
 
 
     triage_msg = f", {triage_skipped} triage-skipped" if triage_skipped else ""

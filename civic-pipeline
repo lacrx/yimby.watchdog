@@ -75,7 +75,18 @@ if [ -f "$PIDFILE" ]; then
     fi
 fi
 echo $$ > "$PIDFILE"
-trap 'rm -f "$PIDFILE"' EXIT
+# A run that dies (set -e, a preflight abort, killed by the next run) says so. The doctor
+# never runs in that case, so this is the only record the run ended early.
+on_exit() {
+    local rc=$?
+    rm -f "$PIDFILE"
+    # RUN_STARTED: a usage error or a bad option is not a pipeline failure.
+    if [ "$rc" -ne 0 ] && [ -n "${RUN_STARTED:-}" ]; then
+        log "ERROR: pipeline exited early (rc=$rc)"
+        record_failure fail "Pipeline aborted" "$rc" data/pipeline-cron.log
+    fi
+}
+trap on_exit EXIT
 
 PHASE_TIMEOUT=1800  # 30 min max per scraper phase
 
@@ -93,19 +104,36 @@ run_with_timeout() {
 # pipeline_doctor.py and any failure-triage loop read. The text line stays
 # because humans and old runs depend on it; the JSON exists so nothing has to
 # re-parse that text to learn what failed.
-# Args: desc, rc, and optionally slug and platform when the phase is per-agency.
+# Args: desc, rc, optionally slug and platform when the phase is per-agency, and the
+# phase's own log, whose tail goes to GlitchTip (not errors.jsonl) so the error is there.
 log_phase_error() {
-    local desc="$1" rc="$2" slug="${3:-}" platform="${4:-}"
+    local desc="$1" rc="$2" slug="${3:-}" platform="${4:-}" phase_log="${5:-}"
     if [ "$rc" -eq 124 ]; then
         log "ERROR: $desc timed out"
     else
         log "ERROR: $desc failed (rc=$rc)"
     fi
-    local timeout_flag=()
-    [ "$rc" -eq 124 ] && timeout_flag=(--timeout)
-    python3 -m civic_log fail \
-        --agency "$slug" --platform "$platform" \
-        --phase "$desc" --rc "$rc" "${timeout_flag[@]}" 2>/dev/null || true
+    record_failure fail "$desc" "$rc" "$phase_log" "$slug" "$platform"
+}
+
+# A failure the pipeline survives and logs as WARNING. The line keeps its text, which
+# pipeline_doctor and alert_triage match on; the record is new.
+# Args: the WARNING text, desc, rc, phase log.
+phase_warning() {
+    log "WARNING: $1"
+    record_failure fail "$2" "$3" "${4:-}"
+}
+
+# mode is `fail` (errors.jsonl and GlitchTip) or `report` (GlitchTip only, for things the
+# doctor does not judge a run by, like S3). Never fails the caller.
+record_failure() {
+    local mode="$1" desc="$2" rc="$3" phase_log="${4:-}" slug="${5:-}" platform="${6:-}"
+    local extra=()
+    [ "$rc" -eq 124 ] 2>/dev/null && extra+=(--timeout)
+    [ -n "$phase_log" ] && extra+=(--log-tail "$phase_log")
+    [ -n "$platform" ] && extra+=(--platform "$platform")
+    python3 -m civic_log "$mode" --agency "$slug" --phase "$desc" --rc "$rc" \
+        "${extra[@]}" 2>/dev/null || true
 }
 
 # Emit a "slug|..." list from agencies.yaml on stdout. Returns 1 (and logs ERROR
@@ -118,6 +146,13 @@ load_list() {
         return 1
     fi
     printf '%s\n' "$out"
+}
+
+# Once per run: an S3 outage fails every sync, and each report starts a Python process.
+s3_report() {
+    [ -n "${S3_REPORTED:-}" ] && return 0
+    S3_REPORTED=1
+    record_failure report "$1" "$2" data/s3-sync.log
 }
 
 sync_to_s3() {
@@ -137,6 +172,7 @@ sync_to_s3() {
         "$@" >> data/s3-sync.log 2>&1 || rc=$?
     if [ "$rc" -ne 0 ]; then
         log "ERROR: S3 sync of $prefix failed (rc=$rc)"
+        s3_report "S3 sync" "$rc"
     fi
     return 0
 }
@@ -146,11 +182,13 @@ s3_cp() {
     [ -z "${WATCHDOG_S3_BUCKET:-}" ] && return 0
     if [ ! -f "$src" ]; then
         log "ERROR: S3 copy of $src skipped: file missing"
+        s3_report "S3 copy: file missing" 1
         return 0
     fi
     aws s3 cp "$src" "s3://${WATCHDOG_S3_BUCKET}/${dest}" --quiet >> data/s3-sync.log 2>&1 || rc=$?
     if [ "$rc" -ne 0 ]; then
         log "ERROR: S3 copy of $src failed (rc=$rc)"
+        s3_report "S3 copy" "$rc"
     fi
     return 0
 }
@@ -208,6 +246,7 @@ esac
 export WATCHDOG_RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)-$$"
 
 log "Starting civic pipeline (mode=$MODE run=$WATCHDOG_RUN_ID)"
+RUN_STARTED=1
 
 # ═══════════════════════════════════════════
 # PHASE 0: PREFLIGHT — verify endpoints before fetching
@@ -331,7 +370,7 @@ while IFS='|' read -r SLUG PLATFORM NAME AGENCY_YEARS AGENCY_YEARS_F; do
         FETCH_RC=0
         run_with_timeout "${FETCH_CMD[@]}" >> "$LOG_FILE" 2>&1 || FETCH_RC=$?
         if [ "$FETCH_RC" -ne 0 ]; then
-            log_phase_error "$NAME fetch" "$FETCH_RC" "$SLUG" "$PLATFORM"
+            log_phase_error "$NAME fetch" "$FETCH_RC" "$SLUG" "$PLATFORM" "$LOG_FILE"
         else
             log "$NAME fetch done."
         fi
@@ -343,7 +382,7 @@ fi
 log "Checking intel feeds..."
 INTEL_RC=0
 run_with_timeout python3 scrapers/intel_feed.py >> data/intel/feed.log 2>&1 || INTEL_RC=$?
-if [ "$INTEL_RC" -ne 0 ]; then log_phase_error "Intel feed" "$INTEL_RC"; else log "Intel feed done."; fi
+if [ "$INTEL_RC" -ne 0 ]; then log_phase_error "Intel feed" "$INTEL_RC" "" "" data/intel/feed.log; else log "Intel feed done."; fi
 
 # ── 1c: Fetch building permits (agencies with permit config) ──
 CURRENT_YEAR=$(date '+%Y')
@@ -379,7 +418,7 @@ while IFS='|' read -r SLUG NAME PLATFORM; do
         PERMIT_RC=0
         run_with_timeout "${CMD[@]}" >> "data/${SLUG}/permits/fetch.log" 2>&1 || PERMIT_RC=$?
         if [ "$PERMIT_RC" -ne 0 ]; then
-            log_phase_error "$NAME permits ($YEAR)" "$PERMIT_RC" "$SLUG" "$PLATFORM"
+            log_phase_error "$NAME permits ($YEAR)" "$PERMIT_RC" "$SLUG" "$PLATFORM" "data/${SLUG}/permits/fetch.log"
         else
             log "$NAME permits done."
         fi
@@ -403,7 +442,7 @@ while IFS='|' read -r SLUG NAME; do
         PROJ_RC=0
         run_with_timeout python3 scrapers/etrakit.py projects --agency "$SLUG" --year "$YEAR" --delay 0.5 >> "data/${SLUG}/permits/projects.log" 2>&1 || PROJ_RC=$?
         if [ "$PROJ_RC" -ne 0 ]; then
-            log_phase_error "$NAME projects ($YEAR)" "$PROJ_RC" "$SLUG" etrakit
+            log_phase_error "$NAME projects ($YEAR)" "$PROJ_RC" "$SLUG" etrakit "data/${SLUG}/permits/projects.log"
         else
             log "$NAME projects done."
         fi
@@ -418,7 +457,7 @@ while IFS='|' read -r SLUG NAME; do
     ENRICH_RC=0
     run_with_timeout python3 scrapers/etrakit.py enrich --agency "$SLUG" --year "$CURRENT_YEAR" --infill --delay 1.5 >> "data/${SLUG}/permits/enrich.log" 2>&1 || ENRICH_RC=$?
     if [ "$ENRICH_RC" -ne 0 ]; then
-        log_phase_error "$NAME permit enrichment" "$ENRICH_RC" "$SLUG" etrakit
+        log_phase_error "$NAME permit enrichment" "$ENRICH_RC" "$SLUG" etrakit "data/${SLUG}/permits/enrich.log"
     else
         log "$NAME permit enrichment done."
     fi
@@ -435,7 +474,7 @@ while IFS='|' read -r SLUG NAME; do
     # 0.5s delay: ~600 requests per agency, so ~5 min instead of ~15
     run_with_timeout python3 scrapers/etrakit.py refresh --agency "$SLUG" --batch 300 --delay 0.5 >> "data/${SLUG}/permits/refresh.log" 2>&1 || REFRESH_RC=$?
     if [ "$REFRESH_RC" -ne 0 ]; then
-        log_phase_error "$NAME status refresh" "$REFRESH_RC" "$SLUG" etrakit
+        log_phase_error "$NAME status refresh" "$REFRESH_RC" "$SLUG" etrakit "data/${SLUG}/permits/refresh.log"
     else
         log "$NAME status refresh done."
     fi
@@ -446,7 +485,7 @@ fi
 log "Discovering new meeting videos..."
 VIDEO_RC=0
 run_with_timeout python3 scrapers/discover_videos.py >> data/video-discovery.log 2>&1 || VIDEO_RC=$?
-if [ "$VIDEO_RC" -ne 0 ]; then log_phase_error "Video discovery" "$VIDEO_RC"; else log "Video discovery done."; fi
+if [ "$VIDEO_RC" -ne 0 ]; then log_phase_error "Video discovery" "$VIDEO_RC" "" "" data/video-discovery.log; else log "Video discovery done."; fi
 
 # ── 1e: Transcribe audio (if enabled) ──
 # Only transcribe high-priority meetings by default (City Council, Planning Commission,
@@ -492,6 +531,7 @@ print(f'  {len(high)} high-priority meetings to transcribe')
                 log "Transcription done."
             else
                 log "Transcription failed — continuing with extraction."
+                record_failure fail "Transcription" 1 data/transcribe.log
             fi
         else
             log "  No high-priority meetings to transcribe."
@@ -546,13 +586,17 @@ log "Merging per-meeting records..."
 MERGE_RC=0
 python3 transforms/meeting_merge.py >> data/meeting-merge.log 2>&1 || MERGE_RC=$?
 if [ "$MERGE_RC" -ne 0 ]; then
-    log "WARNING: Meeting merge failed (exit $MERGE_RC). Continuing pipeline."
+    phase_warning "Meeting merge failed (exit $MERGE_RC). Continuing pipeline." \
+        "Meeting merge" "$MERGE_RC" data/meeting-merge.log
 fi
 log "Meeting merge done."
 
 # ── 2b: Group permits into projects ──
 log "Building permit project groupings..."
-python3 transforms/permit_projects.py >> data/permit-projects.log 2>&1 || log "WARNING: Permit project grouping failed. Continuing pipeline."
+RC=0
+python3 transforms/permit_projects.py >> data/permit-projects.log 2>&1 || RC=$?
+[ "$RC" -ne 0 ] && phase_warning "Permit project grouping failed. Continuing pipeline." \
+    "Permit project grouping" "$RC" data/permit-projects.log
 log "Permit project grouping done."
 
 # ── 2b.1: Enrich permits with GIS zoning data ──
@@ -560,7 +604,7 @@ log "Enriching permits with zoning data..."
 ZONE_RC=0
 run_with_timeout python3 transforms/enrich_permits.py enrich --year "$CURRENT_YEAR" \
     >> data/enrich-permits.log 2>&1 || ZONE_RC=$?
-if [ "$ZONE_RC" -ne 0 ]; then log_phase_error "Zone enrichment" "$ZONE_RC"; else log "Zone enrichment done."; fi
+if [ "$ZONE_RC" -ne 0 ]; then log_phase_error "Zone enrichment" "$ZONE_RC" "" "" data/enrich-permits.log; else log "Zone enrichment done."; fi
 
 # ── 2b.2: HCD APR filings (monthly — runs on 1st of each month) ──
 if [ "$(date +%d)" = "01" ]; then
@@ -570,25 +614,33 @@ if [ "$(date +%d)" = "01" ]; then
        python3 loaders/hcd_apr.py crossref >> data/hcd-apr.log 2>&1; then
         log "APR download + enrich + crossref done."
     else
-        log "WARNING: APR refresh failed. Continuing pipeline."
+        phase_warning "APR refresh failed. Continuing pipeline." "APR refresh" 1 data/hcd-apr.log
     fi
 fi
 
 # ── 2b.3: Build unified housing projects ──
 log "Building unified housing projects..."
-python3 transforms/housing_projects.py >> data/housing-projects.log 2>&1 || log "WARNING: Housing projects build failed."
+RC=0
+python3 transforms/housing_projects.py >> data/housing-projects.log 2>&1 || RC=$?
+[ "$RC" -ne 0 ] && phase_warning "Housing projects build failed." \
+    "Housing projects build" "$RC" data/housing-projects.log
 
 # ── 2b.4: Export permits + filings to Parquet + upload to S3 ──
 log "Exporting permits to Parquet..."
-if AWS_PROFILE="${AWS_PROFILE:-civic}" python3 transforms/export_parquet.py >> data/export-parquet.log 2>&1; then
+RC=0
+AWS_PROFILE="${AWS_PROFILE:-civic}" python3 transforms/export_parquet.py >> data/export-parquet.log 2>&1 || RC=$?
+if [ "$RC" -eq 0 ]; then
     log "Parquet export + upload done."
 else
-    log "WARNING: Parquet export failed. Continuing pipeline."
+    phase_warning "Parquet export failed. Continuing pipeline." "Parquet export" "$RC" data/export-parquet.log
 fi
 
 # ── 2c: Monthly rollups (auto-detects stale months) ──
 log "Building monthly digests..."
-python3 transforms/monthly_rollup.py >> data/monthly-rollup.log 2>&1 || log "WARNING: Monthly rollup failed. Continuing pipeline."
+RC=0
+python3 transforms/monthly_rollup.py >> data/monthly-rollup.log 2>&1 || RC=$?
+[ "$RC" -ne 0 ] && phase_warning "Monthly rollup failed. Continuing pipeline." \
+    "Monthly rollup" "$RC" data/monthly-rollup.log
 log "Monthly rollups done."
 
 # ═══════════════════════════════════════════
@@ -608,8 +660,13 @@ python3 transforms/extract_structured.py --queue hot $FORCE >> data/structured-e
 EXTRACT_AFTER_HOT=$(find data/structured -name '*.json' 2>/dev/null | wc -l)
 HOT_EXTRACTIONS=$((EXTRACT_AFTER_HOT - EXTRACT_BEFORE))
 
-if [ "$HOT_RC" -ne 0 ]; then
-    log "WARNING: Hot extraction failed (exit $HOT_RC). Check data/structured-extraction.log"
+if [ "$HOT_RC" -eq 2 ]; then
+    # Exit 2 is a session or rate limit, not a bug; its own issue so it is triaged apart.
+    phase_warning "Hot extraction failed (exit $HOT_RC). Check data/structured-extraction.log" \
+        "Hot extraction: session limit" "$HOT_RC" data/structured-extraction.log
+elif [ "$HOT_RC" -ne 0 ]; then
+    phase_warning "Hot extraction failed (exit $HOT_RC). Check data/structured-extraction.log" \
+        "Hot extraction" "$HOT_RC" data/structured-extraction.log
 fi
 log "Hot extraction done: $HOT_EXTRACTIONS new."
 
@@ -665,6 +722,6 @@ fi
 log "Running pipeline doctor..."
 DOCTOR_RC=0
 run_with_timeout python3 pipeline_doctor.py >> data/pipeline-doctor-run.log 2>&1 || DOCTOR_RC=$?
-if [ "$DOCTOR_RC" -ne 0 ]; then log_phase_error "Pipeline doctor" "$DOCTOR_RC"; else log "Doctor done."; fi
+if [ "$DOCTOR_RC" -ne 0 ]; then log_phase_error "Pipeline doctor" "$DOCTOR_RC" "" "" data/pipeline-doctor-run.log; else log "Doctor done."; fi
 
 log "Pipeline complete."
