@@ -55,6 +55,12 @@ while IFS='|' read -r SLUG PLATFORM; do
     elif [ "$RC" -ne 0 ]; then
         log "ERROR: $SLUG sweep failed (rc=$RC)"
     fi
+    # GlitchTip only: errors.jsonl is read per pipeline run, and a sweep is not one.
+    if [ "$RC" -ne 0 ]; then
+        T=(); [ "$RC" -eq 124 ] && T=(--timeout)
+        python3 -m civic_log report --agency "$SLUG" --platform escribe --phase "escribe sweep" \
+            --rc "$RC" "${T[@]}" --log-tail "data/$SLUG/watch.log" 2>/dev/null || true
+    fi
     AFTER=$(find "data/$SLUG/documents" -name '*.txt' 2>/dev/null | wc -l)
     log "$SLUG: $((AFTER - BEFORE)) new documents"
 done < <(python3 -c "

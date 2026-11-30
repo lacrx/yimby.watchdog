@@ -65,6 +65,8 @@ def _init_error_tracking():
         sentry_sdk.init(
             dsn=dsn,
             environment=os.environ.get("SENTRY_ENVIRONMENT", "production"),
+            # The commit that ran, so GlitchTip can say a failure began or stopped with it.
+            release=_release(),
             data_collection={"user_info": False, "http_bodies": [], "stack_frame_variables": False},
             traces_sample_rate=None,
             # Probing for every auto-enabling integration (boto3, requests, ...) took 1.4s per
@@ -79,6 +81,30 @@ def _init_error_tracking():
         print(f"civic_utils: error tracking not started: {exc}", file=sys.stderr)
         return False
     return True
+
+
+def _release():
+    """The checked-out commit, read from .git without spawning git. None if unreadable."""
+    try:
+        git = Path(__file__).resolve().parent / ".git"
+        if git.is_file():  # a worktree: "gitdir: <path>"
+            git = Path(git.read_text().split(":", 1)[1].strip())
+        head = (git / "HEAD").read_text().strip()
+        if not head.startswith("ref:"):
+            return head[:12]
+        ref = head.split(" ", 1)[1]
+        common = git / "commondir"
+        base = (git / common.read_text().strip()).resolve() if common.exists() else git
+        for root in (git, base):
+            if (root / ref).exists():
+                return (root / ref).read_text().strip()[:12]
+        packed = base / "packed-refs"
+        for line in packed.read_text().splitlines() if packed.exists() else []:
+            if line.endswith(" " + ref):
+                return line[:12]
+    except Exception:
+        pass
+    return None
 
 
 ERROR_TRACKING = _init_error_tracking()
@@ -882,8 +908,7 @@ def _append_jsonl(path, entry):
         pass
 
 
-def log_failure(agency, phase, **fields):
-    """Record one failure in errors.jsonl. Returns the entry written."""
+def failure_entry(agency, phase, **fields):
     entry = {
         "ts": datetime.now().isoformat(timespec="seconds"),
         "run_id": run_id(),
@@ -892,8 +917,18 @@ def log_failure(agency, phase, **fields):
         "phase": phase or "",
     }
     entry.update({k: v for k, v in fields.items() if v not in (None, "")})
+    return entry
+
+
+def log_failure(agency, phase, detail=None, **fields):
+    """Record one failure in errors.jsonl and send it to GlitchTip. Returns the entry written.
+
+    `detail` (a log tail, a traceback) goes to GlitchTip only: errors.jsonl is read by the
+    doctor every run and stays one short line per failure.
+    """
+    entry = failure_entry(agency, phase, **fields)
     _append_jsonl(ERRORS_LOG, entry)
-    _report_failure(entry)
+    report_failure(entry, detail=detail)
     return entry
 
 
@@ -903,7 +938,28 @@ def failure_fingerprint(entry):
     return ["agency_failed", entry.get("agency") or "-", entry.get("phase") or "-"]
 
 
-def _report_failure(entry):
+MAX_DETAIL_CHARS = 4000
+
+
+def failure_title(entry):
+    """`del_mar download failed: non-PDF response`, or `pipeline: Meeting merge failed (rc=1)`
+    for a phase with no agency."""
+    who = entry.get("agency") or "pipeline:"
+    what = entry.get("msg") or entry.get("error") or entry.get("status") or ""
+    if entry.get("timed_out"):
+        tail = " (timed out)"
+    elif what:
+        tail = f": {str(what)[:200]}"
+    elif entry.get("rc") not in (None, ""):
+        tail = f" (rc={entry['rc']})"
+    else:
+        tail = ""
+    return f"{who} {entry.get('phase') or '?'} failed{tail}"
+
+
+def report_failure(entry, detail=None):
+    """Send one failure to GlitchTip, without writing errors.jsonl. For a failure that has no
+    place in the doctor's per-run file (an escribe-sweep between runs, an S3 sync)."""
     if not ERROR_TRACKING:
         return
     try:
@@ -913,12 +969,44 @@ def _report_failure(entry):
             scope.fingerprint = failure_fingerprint(entry)
             scope.set_tag("agency", entry.get("agency") or "-")
             scope.set_tag("phase", entry.get("phase") or "-")
-            scope.set_context("failure", {k: str(v)[:500] for k, v in entry.items()})
-            detail = entry.get("msg") or entry.get("error") or entry.get("status") or ""
-            sentry_sdk.capture_message(
-                f"{entry.get('agency') or '?'} {entry.get('phase') or '?'} failed: {str(detail)[:200]}",
-                level="error",
-            )
+            if entry.get("platform"):
+                scope.set_tag("platform", entry["platform"])
+            if entry.get("rc") not in (None, ""):
+                scope.set_tag("rc", str(entry["rc"]))
+            ctx = {k: str(v)[:500] for k, v in entry.items()}
+            if detail:
+                ctx["detail"] = str(detail)[-MAX_DETAIL_CHARS:]
+            scope.set_context("failure", ctx)
+            sentry_sdk.capture_message(failure_title(entry), level="error")
+    except Exception:
+        pass
+
+
+_reported_exceptions = set()
+
+
+def report_exception(exc, **tags):
+    """Send an exception the code caught and survived. One event per exception type and
+    raise site per process: a run that fails the same way on 200 documents is one event,
+    and GlitchTip counts the repeats across runs. Never raises."""
+    if not ERROR_TRACKING or not isinstance(exc, BaseException):
+        return
+    tb = exc.__traceback__
+    while tb is not None and tb.tb_next is not None:
+        tb = tb.tb_next
+    site = (type(exc).__name__, tb.tb_frame.f_code.co_filename if tb else "", tb.tb_lineno if tb else 0)
+    if site in _reported_exceptions:
+        return
+    _reported_exceptions.add(site)
+    try:
+        import sentry_sdk
+
+        with sentry_sdk.new_scope() as scope:
+            for k, v in tags.items():
+                if v not in (None, ""):
+                    scope.set_tag(k, str(v)[:200])
+            scope.set_tag("run_id", run_id())
+            sentry_sdk.capture_exception(exc)
     except Exception:
         pass
 

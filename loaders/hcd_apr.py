@@ -30,6 +30,8 @@ import requests
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
+# Imported for its side effect: it starts GlitchTip, so a crash here is reported.
+import civic_utils  # noqa: E402,F401
 
 DATA_DIR = REPO_ROOT / "data"
 REFERENCE_DIR = DATA_DIR / "reference"

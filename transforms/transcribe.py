@@ -34,6 +34,10 @@ if ENV_FILE.exists():
             k, v = line.split("=", 1)
             os.environ.setdefault(k.strip(), v.strip())
 
+# Imported for its side effect: it starts GlitchTip, so a crash here is reported.
+sys.path.insert(0, str(REPO_ROOT))
+import civic_utils  # noqa: E402,F401
+
 DATA_DIR = REPO_ROOT / "data"
 AUDIO_DIR = DATA_DIR / "audio"
 TRANSCRIPTS_DIR = DATA_DIR / "transcripts"
