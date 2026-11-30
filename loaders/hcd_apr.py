@@ -393,123 +393,153 @@ def _make_permit_summary(p):
     }
 
 
+# Building permit types that create a dwelling unit. Used only by the APN and
+# address fallbacks; a tracking-ID match keeps whatever permit the city named.
+NEW_UNIT_TYPES = {
+    "BLD SFD OR DUPLEX", "BLD ACCESSORY DWELLING", "BLD MULTI FAMILY", "BLD MOBILE HOME",
+    "BLD SINGLE FAMILY", "BLD NEW RESIDENTIAL", "BLD DUPLEX", "BLD CONDO",
+    "BLD APARTMENT", "BLD TOWNHOUSE",
+}
+# A fallback permit must be applied for within this window of APP_SUBMIT_DT.
+FALLBACK_DAYS_BEFORE = 365
+FALLBACK_DAYS_AFTER = 3 * 365
+
+_TRACKING_RE = None
+
+
+def tracking_keys(text):
+    """City permit/project numbers in a JURS_TRACKING_ID, as normalized keys.
+
+    'T22-00007, DB22-00009, D22-00018' -> ['T22-7', 'DB22-9', 'D22-18'].
+    eTRAKiT pads BLDG numbers to 4 digits and planning numbers to 5, and the APR
+    is not consistent, so leading zeros are dropped on both sides.
+    """
+    global _TRACKING_RE
+    if _TRACKING_RE is None:
+        import re as _re
+        _TRACKING_RE = _re.compile(r"\b([A-Z]+)(\d{2})-0*(\d+)\b")
+    return [f"{p}{yy}-{int(n)}" for p, yy, n in _TRACKING_RE.findall((text or "").upper())]
+
+
+def _parse_date(s):
+    from datetime import datetime
+    for fmt in ("%Y-%m-%d", "%m/%d/%Y"):
+        try:
+            return datetime.strptime((s or "").strip(), fmt)
+        except ValueError:
+            pass
+    return None
+
+
+def _in_window(permit, submitted):
+    applied = _parse_date(permit.get("applied"))
+    if not applied or not submitted:
+        return False
+    days = (applied - submitted).days
+    return -FALLBACK_DAYS_BEFORE <= days <= FALLBACK_DAYS_AFTER
+
+
+def _load_jsonl(pattern):
+    rows = []
+    for f in sorted(PERMITS_DIR.glob(pattern)):
+        for line in f.read_text().splitlines():
+            if line.strip():
+                rows.append(json.loads(line))
+    return rows
+
+
 def crossref_etrakit():
-    """Cross-reference APR records with eTRAKit permits using multiple strategies."""
+    """Link each APR record to the eTRAKiT permits and planning projects it names.
+
+    1. tracking_id: JURS_TRACKING_ID is the city's own permit or project number.
+    2. apn / address: only when the tracking ID is a planning number not in our
+       scrape, and only new-unit permits applied for near APP_SUBMIT_DT. Matching every permit on
+       the parcel attached roofing and solar permits, and 2021 permits to 2019
+       filings.
+    match_status says why a record has no link: no_permit_yet (still pending),
+    outside_scrape (its numbers are from a year or prefix we never scraped),
+    or unmatched.
+    """
     if not APR_FILE.exists():
         print("No APR data. Run 'download' first.")
         return
 
     records = json.loads(APR_FILE.read_text())
+    permits = _load_jsonl("etrakit-permits-*.jsonl")
+    projects = _load_jsonl("etrakit-projects-*.jsonl")
 
-    # Load all eTRAKit permits
-    all_permits = []
-    etrakit_by_apn = defaultdict(list)
-    for f in sorted(PERMITS_DIR.glob("etrakit-permits-*.jsonl")):
-        for line in f.read_text().splitlines():
-            if not line.strip():
-                continue
-            p = json.loads(line)
-            all_permits.append(p)
-            apn = p.get("apn", "")
-            if apn:
-                etrakit_by_apn[apn].append(p)
+    permit_by_key, project_by_key = {}, {}
+    covered = set()  # (prefix, yy) series we scrape, e.g. ('BLDG', '22')
+    for p in permits:
+        for k in tracking_keys(p.get("permit_no")):
+            permit_by_key[k] = p
+            covered.add(k.split("-")[0])
+    for p in projects:
+        for k in tracking_keys(p.get("project_no")):
+            project_by_key[k] = p
+            covered.add(k.split("-")[0])
 
-    print(f"  eTRAKit: {len(all_permits)} total permits, {len(etrakit_by_apn)} with APNs", flush=True)
+    by_apn = defaultdict(list)
+    by_addr = defaultdict(list)
+    for p in permits:
+        if (p.get("type") or "").upper() not in NEW_UNIT_TYPES:
+            continue
+        if p.get("apn"):
+            by_apn[p["apn"]].append(p)
+        addr = _normalize_addr(p.get("address"))
+        if addr:
+            by_addr[addr].append(p)
 
-    # Build description index: extract street numbers + street names from descriptions
-    # Many eTRAKit descriptions contain addresses like "BLDG 4877 UNITS..." or "519 TREMONT..."
-    import re as _re
-    desc_addr_re = _re.compile(r'\b(\d{2,5})\s+([NSEW]\.?\s+)?([A-Z]{3,}\s+(?:ST|AVE|BLVD|DR|LN|CT|RD|HWY|WAY|PL|CIR))', _re.I)
+    print(f"  eTRAKiT: {len(permits)} permits, {len(projects)} planning projects", flush=True)
 
-    etrakit_by_addr = defaultdict(list)
-    for p in all_permits:
-        desc = (p.get("description", "") or "").upper()
-        for m in desc_addr_re.finditer(desc):
-            num = m.group(1)
-            street = _normalize_addr(m.group(0))
-            key = f"{num}|{street}"
-            etrakit_by_addr[key].append(p)
-
-    # Build owner index for fallback matching
-    etrakit_by_owner = defaultdict(list)
-    for p in all_permits:
-        owner = (p.get("owner", "") or "").upper().strip()
-        if owner and len(owner) > 5:
-            etrakit_by_owner[owner].append(p)
-
-    # Strategy stats
-    by_apn = 0
-    by_addr = 0
-    by_owner = 0
-    unmatched = 0
-
+    methods = Counter()
+    statuses = Counter()
     for rec in records:
-        apn = rec.get("apn", "")
-        matched_permits = []
-        match_method = None
-
-        # Strategy 1: Direct APN match
-        if apn and apn in etrakit_by_apn:
-            matched_permits = etrakit_by_apn[apn]
-            match_method = "apn"
-
-        # Strategy 2: Address in eTRAKit descriptions
-        if not matched_permits:
-            apr_addr = _normalize_addr(rec.get("street_address", "") or rec.get("std_address", ""))
-            apr_num = _extract_street_number(apr_addr)
-            if apr_num and apr_addr:
-                key = f"{apr_num}|{apr_addr}"
-                if key in etrakit_by_addr:
-                    matched_permits = etrakit_by_addr[key]
-                    match_method = "addr_in_desc"
-                else:
-                    # Try matching just number + any street word overlap
-                    for dk, dp in etrakit_by_addr.items():
-                        dk_num = dk.split("|")[0]
-                        if dk_num == apr_num:
-                            dk_addr = dk.split("|", 1)[1] if "|" in dk else ""
-                            apr_words = set(apr_addr.split())
-                            dk_words = set(dk_addr.split())
-                            if len(apr_words & dk_words) >= 2:
-                                matched_permits = dp
-                                match_method = "addr_fuzzy"
-                                break
-
-        # Strategy 3: Owner name match (only for permits with same APN prefix)
-        # Skip — too many false positives without address confirmation
-
-        if matched_permits:
-            # Filter to housing-related permits only
-            housing_types = {"BLD MULTI FAMILY", "BLD SINGLE FAMILY", "BLD ACCESSORY DWELLING",
-                             "BLD NEW RESIDENTIAL", "BLD ROOM ADDITION", "BLD MOBILE HOME",
-                             "BLD DUPLEX", "BLD CONDO", "BLD APARTMENT", "BLD TOWNHOUSE"}
-            housing_permits = [p for p in matched_permits
-                              if p.get("type", "").upper() in housing_types
-                              or any(kw in (p.get("description", "") or "").upper()
-                                     for kw in ["UNIT", "DWELLING", "ADU", "SFR", "DUPLEX",
-                                                "TRIPLEX", "CONDO", "APARTMENT", "TOWNHOME"])]
-            if not housing_permits:
-                housing_permits = matched_permits
-
-            rec["etrakit_permits"] = [_make_permit_summary(p) for p in housing_permits[:20]]
-            rec["has_building_permit"] = True
-            rec["match_method"] = match_method
-            if match_method == "apn":
-                by_apn += 1
-            elif match_method in ("addr_in_desc", "addr_fuzzy"):
-                by_addr += 1
+        keys = tracking_keys(rec.get("jurs_tracking_id"))
+        named_permits = [permit_by_key[k] for k in keys if k in permit_by_key]
+        named_projects = [project_by_key[k] for k in keys if k in project_by_key]
+        method = None
+        if named_permits or named_projects:
+            method = "tracking_id"
+            linked = named_permits
+        elif any(k.startswith("BLDG") for k in keys):
+            # The city named a building permit we never scraped (BLDG19, say).
+            # Anything else on the parcel is a different permit.
+            linked = []
         else:
-            rec["etrakit_permits"] = []
-            rec["has_building_permit"] = False
-            rec["match_method"] = None
-            unmatched += 1
+            submitted = _parse_date(rec.get("app_submit_dt"))
+            linked = [p for p in by_apn.get(rec.get("apn", ""), []) if _in_window(p, submitted)]
+            if linked:
+                method = "apn"
+            else:
+                addr = _normalize_addr(rec.get("street_address"))
+                linked = [p for p in by_addr.get(addr, []) if _in_window(p, submitted)]
+                method = "address" if linked else None
+
+        rec["etrakit_permits"] = [_make_permit_summary(p) for p in linked[:20]]
+        rec["etrakit_projects"] = [
+            {"project_no": p.get("project_no", ""), "type": p.get("type", ""),
+             "status": p.get("status", "")}
+            for p in named_projects
+        ]
+        rec["has_building_permit"] = bool(linked)
+        rec["match_method"] = method
+        if method:
+            status = "matched"
+        elif (rec.get("application_status") or "").lower() == "pending":
+            status = "no_permit_yet"
+        elif keys and not any(k.split("-")[0] in covered for k in keys):
+            status = "outside_scrape"
+        else:
+            status = "unmatched"
+        rec["match_status"] = status
+        methods[method or "none"] += 1
+        statuses[status] += 1
 
     total = len(records)
-    matched_total = by_apn + by_addr
-    print(f"  Cross-referenced: {matched_total}/{total} ({100 * matched_total / total:.1f}%)")
-    print(f"    By APN: {by_apn}")
-    print(f"    By address: {by_addr}")
-    print(f"    Unmatched: {unmatched}")
+    print(f"  Cross-referenced: {statuses['matched']}/{total} ({100 * statuses['matched'] / max(total, 1):.1f}%)")
+    print(f"    By method: {dict(methods)}")
+    print(f"    By status: {dict(statuses)}")
 
     APR_FILE.write_text(json.dumps(records, indent=2))
     return records

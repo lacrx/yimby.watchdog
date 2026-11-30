@@ -278,7 +278,7 @@ def build_apr_table():
         "density_bonus": [], "sb35": [],
         "latitude": [], "longitude": [],
         "is_downtown": [], "zones": [],
-        "has_building_permit": [], "match_method": [],
+        "has_building_permit": [], "match_method": [], "match_status": [],
     }
 
     for r in records:
@@ -305,6 +305,7 @@ def build_apr_table():
         columns["zones"].append(",".join(r.get("zones", [])))
         columns["has_building_permit"].append(bool(r.get("has_building_permit")))
         columns["match_method"].append(r.get("match_method", "") or "")
+        columns["match_status"].append(r.get("match_status", "") or "")
 
     return columns
 
@@ -586,7 +587,7 @@ def cmd_export(args):
         print("\n[dry run] Would export:")
         print(f"  permits.parquet: {len(permits)} rows × 21 columns")
         print(f"  permit_projects.parquet: {len(projects)} rows × 11 columns")
-        print(f"  apr_filings.parquet: {apr_count} rows × 22 columns")
+        print(f"  apr_filings.parquet: {apr_count} rows × {len(apr_cols) if apr_cols else 0} columns")
         print(f"  housing_projects.parquet: {housing_count} rows × 28 columns")
         print(f"  planning_projects.parquet: {planning_count} rows × 15 columns")
         print(f"  str_licenses.parquet: {str_count} rows × 10 columns")
