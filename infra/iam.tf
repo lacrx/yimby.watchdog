@@ -18,7 +18,6 @@ locals {
   # Roles the deployer may create and manage. Every one must carry the boundary.
   workload_roles = [
     "arn:aws:iam::${local.account}:role/civic-*",
-    "arn:aws:iam::${local.account}:role/yimby-watchdog-*",
     "arn:aws:iam::${local.account}:role/stoside-*",
     "arn:aws:iam::${local.account}:role/newsletter-*",
   ]
@@ -31,7 +30,7 @@ locals {
 # A boundary caps what a role can do, whatever policies are attached to it.
 # The deployer can only create or change a role that carries this boundary,
 # so attaching AdministratorAccess to a new civic-* role buys nothing.
-# It covers what the Lambda and scheduler roles actually use, and no IAM.
+# It covers what the Lambda roles actually use, and no IAM.
 data "aws_iam_policy_document" "workload_boundary" {
   statement {
     sid = "WorkloadServices"
@@ -91,32 +90,7 @@ data "aws_iam_policy_document" "deployer_permissions" {
     ]
   }
 
-  # ECR — push and manage images
-  statement {
-    sid     = "ECR"
-    actions = ["ecr:*"]
-    resources = [
-      "arn:aws:ecr:us-west-2:${local.account}:repository/yimby-watchdog*",
-      "arn:aws:ecr:us-west-2:${local.account}:repository/civic-watchdog*",
-    ]
-  }
-
-  statement {
-    sid       = "ECRAuth"
-    actions   = ["ecr:GetAuthorizationToken"]
-    resources = ["*"]
-  }
-
-  # Lambda — deploy and manage (both regions)
-  statement {
-    sid     = "LambdaWest"
-    actions = ["lambda:*"]
-    resources = [
-      "arn:aws:lambda:us-west-2:${local.account}:function:yimby-watchdog-*",
-      "arn:aws:lambda:us-west-2:${local.account}:function:civic-watchdog-*",
-    ]
-  }
-
+  # Lambda — the stoside.data and newsletter functions (us-east-1)
   statement {
     sid     = "LambdaEast"
     actions = ["lambda:*"]
@@ -174,8 +148,8 @@ data "aws_iam_policy_document" "deployer_permissions" {
     resources = local.workload_roles
   }
 
-  # PassRole has no boundary key either, so it is held to the two services
-  # that run these roles. A passed role is still capped by its boundary.
+  # PassRole has no boundary key either, so it is held to Lambda, the only
+  # service that runs these roles. A passed role is still capped by its boundary.
   statement {
     sid       = "IAMPass"
     actions   = ["iam:PassRole"]
@@ -183,7 +157,7 @@ data "aws_iam_policy_document" "deployer_permissions" {
     condition {
       test     = "StringEquals"
       variable = "iam:PassedToService"
-      values   = ["lambda.amazonaws.com", "scheduler.amazonaws.com"]
+      values   = ["lambda.amazonaws.com"]
     }
   }
 
@@ -225,23 +199,11 @@ data "aws_iam_policy_document" "deployer_permissions" {
     ]
   }
 
-  # EventBridge Scheduler
-  statement {
-    sid     = "Scheduler"
-    actions = ["scheduler:*"]
-    resources = [
-      "arn:aws:scheduler:us-west-2:${local.account}:schedule/default/yimby-watchdog-*",
-      "arn:aws:scheduler:us-west-2:${local.account}:schedule/default/civic-watchdog-*",
-    ]
-  }
-
   # CloudWatch Logs
   statement {
     sid     = "Logs"
     actions = ["logs:*"]
     resources = [
-      "arn:aws:logs:us-west-2:${local.account}:log-group:/aws/lambda/yimby-watchdog-*",
-      "arn:aws:logs:us-west-2:${local.account}:log-group:/aws/lambda/civic-watchdog-*",
       "arn:aws:logs:us-east-1:${local.account}:log-group:/aws/lambda/stoside-data-*",
       "arn:aws:logs:us-east-1:${local.account}:log-group:/aws/lambda/civic-data-*",
       "arn:aws:logs:us-east-1:${local.account}:log-group:/aws/lambda/newsletter-*",
