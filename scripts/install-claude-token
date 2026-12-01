@@ -13,7 +13,7 @@
 #
 # The file is written outside the repo, mode 600:
 #   ~/.config/yimby-watchdog/claude-auth.env
-# civic-pipeline and extract-local source it if it exists.
+# civic-pipeline sources it if it exists.
 
 set -euo pipefail
 
@@ -86,4 +86,4 @@ EOF
 chmod 600 "$AUTH_ENV"
 
 echo "Wrote $AUTH_ENV (mode $(stat -c %a "$AUTH_ENV"))" >&2
-echo "civic-pipeline and extract-local will use it on their next run." >&2
+echo "civic-pipeline will use it on its next run." >&2

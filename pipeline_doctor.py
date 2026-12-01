@@ -697,7 +697,7 @@ def build_autofix_prompt(findings, extraction_log_lines, pipeline_log_lines):
         match = re.search(r'File "([^"]+)"', line)
         if match:
             involved_files.add(match.group(1))
-        for script in ["extract-backlog", "extract-local", "civic-pipeline",
+        for script in ["extract-backlog", "civic-pipeline",
                        "extract_structured.py", "meeting_merge.py", "monthly_rollup.py"]:
             if script in line:
                 if "/" not in script:

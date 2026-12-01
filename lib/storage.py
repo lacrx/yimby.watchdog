@@ -128,7 +128,7 @@ def list_keys(prefix_key, s3_prefix="raw"):
 
 
 def sync_dir_to_s3(local_dir, s3_prefix):
-    """Sync a local directory to S3. Used after scraping in Lambda."""
+    """Sync a local directory to S3."""
     if not S3_BUCKET:
         return
     client = _get_s3()

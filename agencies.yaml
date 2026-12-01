@@ -16,8 +16,6 @@
 # lookback_months: overrides pipeline --years for this agency.
 #   Omit for full historical lookback (Oceanside).
 #   Set to 2-3 for forward-only monitoring of new cities.
-#
-# local_only: true — Akamai WAF blocks AWS IPs. Lambda skips; civic-pipeline scrapes locally.
 
 agencies:
 
@@ -355,7 +353,6 @@ agencies:
     deep_fetch: false
     enabled: true
     tally_only: true
-    local_only: true
 
   coronado:
     name: City of Coronado
@@ -380,7 +377,6 @@ agencies:
     deep_fetch: false
     enabled: true
     tally_only: true
-    local_only: true
 
   lemon_grove:
     name: City of Lemon Grove
