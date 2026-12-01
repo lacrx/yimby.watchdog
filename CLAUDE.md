@@ -8,8 +8,6 @@ This repo is the ETL/pipeline layer for civic monitoring. It scrapes meeting age
 
 ## Architecture
 
-**Split-mode pipeline (designed, not deployed):** AWS Lambda scrapes on schedule → writes S3 marker → local machine polls for marker via `extract-watch` → runs `claude -p` extraction via `extract-local`. The Lambda and EventBridge schedules are not in Terraform state, so the `extract-watch` cron is disabled.
-
 **What actually runs:** the local `civic-pipeline` cron does scraping and extraction: `local --deep --extract-until 4` nightly at 1am, and `local --deep --hot-only` at 6pm Tue–Fri. `escribe-sweep` runs at 4:17, 8:17, 11:17, 14:17 and 21:17 to retry Cloudflare-blocked eScribe downloads.
 
 **Config:** Jurisdiction-specific settings (city name, council roster, feeds, advocacy lens) live in AWS SSM Parameter Store. Local dev uses `config.local.yaml` fallback. `agencies.yaml` is the structural scraper registry (platforms, URLs, bodies). See `config.py` for the loader.
@@ -18,9 +16,6 @@ This repo is the ETL/pipeline layer for civic monitoring. It scrapes meeting age
 - `agencies.yaml` — agency registry (platform, base_url, enabled, bodies, lookback)
 - `config.py` — SSM/YAML config loader (cached, ~50 lines)
 - `config.local.yaml` — local dev config (gitignored)
-- `lambda_handler.py` — Lambda entry point, dispatches by platform
-- `extract-watch` — cron-driven S3 marker poller
-- `extract-local` — runs `claude -p` extraction, syncs results to S3
 - `civic-pipeline` — the local orchestrator cron runs (scrape, permits, merge, extract, S3 sync, doctor)
 - `escribe-sweep` — retries eScribe downloads blocked by Cloudflare
 - `lib/cf_bypass.py` — Playwright session that solves the eScribe Cloudflare challenge
@@ -72,8 +67,6 @@ python pipeline_estimate.py                    # tallies since earliest enabled_
 python pipeline_estimate.py --days 14          # last 14 days
 python pipeline_estimate.py --csv              # CSV for spreadsheets
 
-# Deploy Lambda (after changing lambda_handler, scrapers, or agencies.yaml)
-./deploy-lambda
 ```
 
 ## Reliability Conventions
@@ -112,7 +105,7 @@ Permits and planning projects are standalone structured data (type, description,
 
 ## Platform Scraper Modules
 
-Each scraper in `scrapers/` implements a platform adapter. `lambda_handler.py` dispatches meetings by the `platform` field in `agencies.yaml`. Supported meeting platforms: `legistar_html`, `legistar_odata`, `escribe`, `civicplus`, `civicclerk`, `granicus`, `swagit`, `carlsbad_cms`, `laserfiche`, `primegov`, custom HTML. Permit platforms (dispatched by `permits.platform`): `etrakit` (Oceanside), `arcgis` (Carlsbad; generic for any ArcGIS Feature Service).
+Each scraper in `scrapers/` implements a platform adapter, chosen by the `platform` field in `agencies.yaml`. Supported meeting platforms: `legistar_html`, `legistar_odata`, `escribe`, `civicplus`, `civicclerk`, `granicus`, `swagit`, `carlsbad_cms`, `laserfiche`, `primegov`, custom HTML. Permit platforms (dispatched by `permits.platform`): `etrakit` (Oceanside), `arcgis` (Carlsbad; generic for any ArcGIS Feature Service).
 
 eTRAKiT hosts are chosen per run, not trusted: each command tries `permits.base_url` then each `permits.mirrors` entry and uses the first that returns our newest stored permit unchanged. A fallback is an `etrakit host` record in errors.jsonl (degraded); no qualifying host exits 1 (loss). A mirror's `tls_name` verifies its certificate against another name, for an origin carrying the public name's cert. If the city moves eTRAKiT, add the new host as a mirror; a stale copy listed there is skipped by itself. The doctor flags any permit agency with no newly applied permit in `permits.stale_days` (default 14) as loss; `permits.known_stale: "<reason>"` turns that into a note (Carlsbad's ArcGIS feed, frozen since 2024-01-14).
 

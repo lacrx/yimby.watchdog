@@ -41,10 +41,6 @@ escribe-sweep (cron, a few times a day)
   └── Retry eScribe downloads blocked by the Cloudflare challenge
 ```
 
-A split mode (AWS Lambda scrapes on an EventBridge schedule, writes an S3 marker, and `extract-watch` picks it up locally) is designed in `infra/`, `lambda_handler.py` and `extract-watch`, but it is not deployed: Terraform state holds only the S3 bucket.
-
-Agencies marked `local_only: true` in `agencies.yaml` are scraped by `civic-pipeline` on the local machine (WAF-blocked sites that reject AWS IPs).
-
 ## Supported Platforms
 
 Meeting platforms (dispatched by `platform` field in `agencies.yaml`):
@@ -137,7 +133,6 @@ transforms/
 S3 (yimby-watchdog-data)
   ├── raw/         extracted text per agency
   ├── structured/  records + meetings + monthly digests
-  ├── pipeline/    pending-extraction marker
   └── metadata/    meeting metadata
 ```
 
@@ -178,7 +173,7 @@ The installer strips the ANSI escape that `setup-token` prints in the middle of
 the token (a hand copy truncates there and the resulting 401 reads like a bad
 token), verifies it against `claude -p` before writing anything, and stores it
 mode 600 at `~/.config/yimby-watchdog/claude-auth.env`, outside the repo.
-`civic-pipeline` and `extract-local` source it when present;
+`civic-pipeline` sources it when present;
 `CIVIC_CLAUDE_AUTH_ENV` overrides the path.
 
 ### Manual Pipeline Run
@@ -188,7 +183,7 @@ mode 600 at `~/.config/yimby-watchdog/claude-auth.env`, outside the repo.
 ./civic-pipeline local --deep --years 1 --extract-until 20
 
 # Just extraction
-./extract-local
+python transforms/extract_structured.py --queue hot
 
 # Just one agency
 python scrapers/oceanside.py fetch --deep
@@ -230,8 +225,6 @@ python pipeline_estimate.py --days 14          # last 14 days
 # Export to Parquet (for DuckDB)
 python transforms/export_parquet.py
 
-# Deploy Lambda (after changing lambda_handler, scrapers, or agencies.yaml)
-./deploy-lambda
 ```
 
 ## Agency Tiers
@@ -324,7 +317,7 @@ crontab -e
 - `pdftotext` (poppler-utils)
 - Python packages: `pip install -r requirements.txt` (includes `playwright` and `yt-dlp`)
 - Google Chrome or Chromium (`playwright install chromium` works) for the eScribe Cloudflare bypass
-- AWS account with Terraform (S3 + SSM; Lambda only for the undeployed split mode)
+- AWS account with Terraform (S3, SSM and the deploy role)
 - Optional: `faster-whisper` (local transcription), `pyarrow` (Parquet export)
 
 ## Reliability Conventions
@@ -348,10 +341,6 @@ Every stage follows the same rules so failures are visible instead of silent:
 yimby.watchdog/
 ├── civic-pipeline              # Bash orchestrator (manual/local runs)
 ├── escribe-sweep               # Cron: retry Cloudflare-blocked eScribe downloads
-├── extract-watch               # Split mode only (not deployed): S3 marker poller
-├── extract-local               # Runs claude -p extraction, syncs to S3
-├── deploy-lambda               # Lambda deployment script
-├── lambda_handler.py           # AWS Lambda entry point
 ├── civic_utils.py              # Shared utilities (PDF, text, agency helpers)
 ├── config.py                   # SSM/YAML config loader
 ├── config.local.yaml           # Local dev config (gitignored)
@@ -400,7 +389,7 @@ yimby.watchdog/
 ├── lib/
 │   ├── cf_bypass.py            # Playwright Cloudflare bypass for eScribe
 │   └── storage.py              # Storage abstraction (local or S3)
-├── infra/                      # Terraform (Lambda, S3, EventBridge, IAM)
+├── infra/                      # Terraform (S3, IAM)
 └── data/                       # All data (gitignored)
     ├── {agency}/documents/     # Raw scraped text
     ├── {agency}/permits/       # Permit JSONL files
