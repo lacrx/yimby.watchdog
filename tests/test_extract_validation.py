@@ -18,8 +18,13 @@ from unittest import mock
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
-from transforms import extract_structured as es  # noqa: E402
-from transforms.extract_structured import _normalize_record  # noqa: E402
+# extract_structured reads config at import; CI has neither config.local.yaml
+# nor AWS, so serve every key its default.
+import config  # noqa: E402
+
+with mock.patch.object(config, "_load", return_value={}):
+    from transforms import extract_structured as es  # noqa: E402
+_normalize_record = es._normalize_record
 
 
 class StrayKeys(unittest.TestCase):
