@@ -95,18 +95,61 @@ def save_state(state):
     STATE_FILE.write_text(json.dumps(state, indent=2, default=str))
 
 
-def fetch_calendar_page(year=None):
-    """Scrape the Legistar calendar page for meeting listings."""
+CALENDAR_GRID = "ctl00_ContentPlaceHolder1_gridCalendar"
+MAX_CALENDAR_PAGES = 20
+
+
+def _next_page_target(soup, current):
+    """The __doPostBack target of the calendar grid's link to page current+1, or None."""
+    grid = soup.find(id=CALENDAR_GRID)
+    if grid is None:
+        return None
+    for a in grid.select(".rgNumPart a[href]"):
+        if a.get_text(strip=True) == str(current + 1):
+            m = re.search(r"__doPostBack\('([^']+)'", a["href"])
+            if m:
+                return m.group(1)
+    return None
+
+
+def _postback_form(soup, target):
+    form = {i["name"]: i.get("value", "")
+            for i in soup.select("form input[name]")
+            if i.get("type") in ("hidden", "text")}
+    form["__EVENTTARGET"] = target
+    form["__EVENTARGUMENT"] = ""
+    return form
+
+
+def fetch_calendar_page(year=None, session=None):
+    """Every page of the Legistar calendar for a year, as a list of HTML strings.
+
+    The grid shows 100 rows a page; a busy year runs to 160+, and the rows past
+    100 (the year's earliest meetings) arrive only by posting the pager back.
+    """
     if year is None:
         year = datetime.now().year
     url = f"{BASE_URL}/Calendar.aspx?From=RSS&Mode={year}"
-    session = requests.Session()
-    session.headers.update({
-        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) yimby-watchdog/1.0"
-    })
+    if session is None:
+        session = requests.Session()
+        session.headers.update({
+            "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) yimby-watchdog/1.0"
+        })
     resp = session.get(url, timeout=30)
     resp.raise_for_status()
-    return resp.text
+    pages = [resp.text]
+    # The postback must go to the bare page: the query string re-selects page 1.
+    post_url = f"{BASE_URL}/Calendar.aspx"
+    while len(pages) < MAX_CALENDAR_PAGES:
+        soup = BeautifulSoup(pages[-1], "lxml")
+        target = _next_page_target(soup, len(pages))
+        if not target:
+            break
+        time.sleep(1)
+        resp = session.post(post_url, data=_postback_form(soup, target), timeout=30)
+        resp.raise_for_status()
+        pages.append(resp.text)
+    return pages
 
 
 def parse_meetings(html):
@@ -411,11 +454,22 @@ def cmd_fetch(args):
     meetings = []
     for year in years:
         print(f"Fetching Oceanside Legistar calendar ({year})...")
-        html = fetch_calendar_page(year)
-        year_meetings = parse_meetings(html)
-        meetings.extend(year_meetings)
+        pages = fetch_calendar_page(year)
+        for html in pages:
+            meetings.extend(parse_meetings(html))
+        if len(pages) > 1:
+            print(f"  {len(pages)} calendar pages")
         if len(years) > 1:
             time.sleep(1)
+
+    # Each page repeats the upcoming-meetings grid, so the same meeting can be listed twice.
+    seen, unique = set(), []
+    for m in meetings:
+        key = m.get("id") or (m.get("body"), m.get("date"), m.get("time"))
+        if key not in seen:
+            seen.add(key)
+            unique.append(m)
+    meetings = unique
 
     print(f"Found {len(meetings)} meetings across {len(years)} year(s)")
 
