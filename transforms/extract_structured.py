@@ -222,11 +222,28 @@ def _extract_json(output):
     return None
 
 
+def _drop_stray_keys(record):
+    """Return record without top-level keys the schema does not define.
+
+    The model occasionally echoes junk keys ("hhh", "prompt", "input", a copy of
+    the whole record as a string). Keep schema keys, "_" metadata, "notes" and
+    "*_note" caveats, "permit_items" (real data the model adds for permit
+    packets), and the scoring fields score_records adds.
+    """
+    return {k: v for k, v in record.items()
+            if k in EXTRACTION_SCHEMA["properties"] or k in _KEPT_EXTRA_KEYS
+            or k.startswith("_") or k.endswith("_note")}
+
+
+_KEPT_EXTRA_KEYS = {"advocacy_score", "advocacy_reason", "notes", "permit_items"}
+
+
 def _normalize_record(raw):
     """Return a valid extraction record dict, or None.
 
     Valid = dict with a 'votes' list (rebuild_combined requires 'votes'). A list of
-    several chunk dicts is merged; a one-element list is unwrapped.
+    several chunk dicts is merged; a one-element list is unwrapped. Stray
+    top-level keys are dropped.
     """
     if isinstance(raw, list):
         dicts = [r for r in raw if isinstance(r, dict)]
@@ -235,7 +252,28 @@ def _normalize_record(raw):
         raw = dicts[0] if len(dicts) == 1 else _merge_records(dicts)
     if not isinstance(raw, dict) or not isinstance(raw.get("votes"), list):
         return None
-    return raw
+    return _drop_stray_keys(raw)
+
+
+def cmd_clean(args):
+    """Drop stray top-level keys from records already on disk."""
+    cleaned = 0
+    for json_file in sorted(STRUCTURED_DIR.glob("*.json")):
+        try:
+            record = json.loads(json_file.read_text())
+        except (json.JSONDecodeError, OSError):
+            continue
+        if not isinstance(record, dict) or "votes" not in record:
+            continue
+        kept = _drop_stray_keys(record)
+        if len(kept) == len(record):
+            continue
+        dropped = sorted(set(record) - set(kept))
+        print(f"  {json_file.name}: drop {', '.join(dropped)}")
+        if not args.dry_run:
+            json_file.write_text(json.dumps(kept, indent=2, default=str))
+        cleaned += 1
+    print(f"{'Would clean' if args.dry_run else 'Cleaned'} {cleaned} records")
 
 
 def _call_claude(prompt, max_retries=2, schema=None):
@@ -1968,6 +2006,7 @@ def main():
     parser.add_argument("--dry-run", action="store_true", help="Show what would be processed")
     parser.add_argument("--stats", action="store_true", help="Show extraction statistics")
     parser.add_argument("--rebuild", action="store_true", help="Rebuild combined JSONL from existing records")
+    parser.add_argument("--clean", action="store_true", help="Drop stray top-level keys from existing records (with --dry-run: list them)")
     parser.add_argument("--stop-at", type=int, metavar="HOUR", help="Stop extraction at this hour (0-23). Resumes next run.")
     parser.add_argument("--meeting", action="append", metavar="ID", help="Only extract sources for these meeting IDs (repeatable)")
     parser.add_argument("--no-triage", action="store_true", help="Disable ML triage — extract all documents")
@@ -1989,6 +2028,8 @@ def main():
         cmd_tally(args)
     elif args.stats:
         cmd_stats(args)
+    elif args.clean:
+        cmd_clean(args)
     elif args.rebuild:
         STRUCTURED_DIR.mkdir(parents=True, exist_ok=True)
         rebuild_combined(STRUCTURED_DIR)
