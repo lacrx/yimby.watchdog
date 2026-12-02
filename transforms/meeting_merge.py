@@ -28,12 +28,12 @@ import argparse
 import json
 import re
 import sys
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
-from civic_utils import all_docs_dirs
+from civic_utils import all_docs_dirs, all_meetings_dirs, normalize_date
 
 DATA_DIR = REPO_ROOT / "data"
 STRUCTURED_DIR = DATA_DIR / "structured"
@@ -53,8 +53,139 @@ def save_state(state):
     STATE_FILE.write_text(json.dumps(state, indent=2, default=str))
 
 
-def collect_records_by_meeting():
-    """Group all per-document JSONL records by meeting_id."""
+def _norm_body(body):
+    return re.sub(r"[^a-z0-9]+", " ", str(body or "").lower()).strip()
+
+
+def load_meeting_dirs():
+    """meeting id -> (agency slug, meeting.json dict) for every scraped meeting."""
+    meetings = {}
+    for mdir in all_meetings_dirs():
+        slug = mdir.parent.name
+        for d in mdir.iterdir():
+            mf = d / "meeting.json"
+            if not mf.is_file():
+                continue
+            try:
+                m = json.loads(mf.read_text())
+            except (json.JSONDecodeError, OSError):
+                continue
+            if isinstance(m, dict):
+                meetings.setdefault(d.name, (slug, m))
+    return meetings
+
+
+def canonical_ids(meetings):
+    """meeting id -> the id its records merge under.
+
+    One meeting can be scraped as several: Granicus lists an event before its
+    video clip (superseded_by), Swagit posts a meeting as several videos
+    (same_day_role), Oceanside's records site and KOCT transcripts sit beside
+    its Legistar rows. Each would become its own merged record and be counted
+    twice. Join: superseded_by to its target; additional to its primary; then
+    everything with the same agency, body and date, unless both carry a time
+    and the times differ (two real sessions that day). The canonical id is the
+    sorted-first of a group, so it is stable across runs.
+    """
+    parent = {mid: mid for mid in meetings}
+
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def union(a, b):
+        if a in parent and b in parent and \
+                session_compatible(session_key(meetings[a][1]), session_key(meetings[b][1])):
+            ra, rb = find(a), find(b)
+            if ra != rb:
+                parent[max(ra, rb)] = min(ra, rb)
+
+    groups = defaultdict(list)
+    for mid, (slug, m) in meetings.items():
+        if m.get("superseded_by"):
+            union(mid, m["superseded_by"])
+        if m.get("same_day_role") == "additional":
+            for other in m.get("same_day_meetings") or []:
+                if meetings.get(other, (None, {}))[1].get("same_day_role") == "primary":
+                    union(mid, other)
+        d = normalize_date(str(m.get("date") or "").strip())
+        if d:
+            groups[(slug, _norm_body(m.get("body")), d)].append(mid)
+
+    for ids in groups.values():
+        keys = {mid: session_key(meetings[mid][1]) for mid in ids}
+        if all(session_compatible(keys[a], keys[b]) for a in ids for b in ids):
+            for other in ids[1:]:
+                union(ids[0], other)
+        else:
+            # Several sessions that day: join only rows naming the same one.
+            # A row that names no session cannot be placed, so it stays alone.
+            same = defaultdict(list)
+            for mid in ids:
+                if keys[mid] != ("", ""):
+                    same[keys[mid]].append(mid)
+            for v in same.values():
+                for other in v[1:]:
+                    union(v[0], other)
+
+    return {mid: find(mid) for mid in meetings}
+
+
+_TIME_RE = re.compile(r"\b(\d{1,2})(?::(\d{2}))?\s*([ap])\.?\s*m\b", re.IGNORECASE)
+_KIND_RE = re.compile(r"\b(special|regular|closed|workshop|joint|adjourned)\b", re.IGNORECASE)
+
+
+def session_key(m):
+    """(kind, time) naming which session of the day a meeting row is.
+
+    Granicus titles carry both ("Special City Council Meeting - 4:00 p.m.");
+    Legistar rows carry a time field. Either part may be empty.
+    """
+    text = f"{m.get('time') or ''} {m.get('title') or ''} {m.get('body') or ''}"
+    t = _TIME_RE.search(text)
+    when = ""
+    if t:
+        h = int(t.group(1)) % 12 + (12 if t.group(3).lower() == "p" else 0)
+        when = f"{h:02d}:{t.group(2) or '00'}"
+    kinds = sorted({k.lower() for k in _KIND_RE.findall(text)})
+    return ("+".join(kinds), when)
+
+
+def session_compatible(a, b):
+    """Same session unless both name a kind, or both a time, and they differ."""
+    return all(not x or not y or x == y for x, y in zip(a, b))
+
+
+def record_meeting_id(record, known_ids, filename=""):
+    """The meeting a record's source file belongs to, else the model's meeting_id.
+
+    The extraction model writes meeting_id itself and in about a quarter of
+    records invents one ("carlsbad-cc-2025-12-09" for
+    cb-city-council-20251209-agenda), splitting a meeting across records. The
+    filename is the scraper's ground truth: '<meeting id>-<doc name>'.
+    """
+    src = str(record.get("_source") or filename or "")
+    stem = re.sub(r"\.(txt|json)$", "", src).replace("-transcript", "")
+    best = None
+    for mid in _prefixes(stem):
+        if mid in known_ids:
+            best = mid
+    return best or str(record.get("meeting_id") or "")
+
+
+def _prefixes(stem):
+    """stem and each prefix of it ending before a '-', shortest first."""
+    parts = stem.split("-")
+    return ["-".join(parts[:i]) for i in range(1, len(parts) + 1)]
+
+
+def collect_records_by_meeting(meetings=None):
+    """Group all per-document records by the meeting they belong to."""
+    if meetings is None:
+        meetings = load_meeting_dirs()
+    canon = canonical_ids(meetings)
     by_meeting = defaultdict(list)
 
     for jf in sorted(STRUCTURED_DIR.glob("*.json")):
@@ -62,12 +193,14 @@ def collect_records_by_meeting():
             continue
         try:
             record = json.loads(jf.read_text())
-            mid = record.get("meeting_id", "")
-            if mid:
-                record["_file"] = jf.name
-                by_meeting[mid].append(record)
-        except (json.JSONDecodeError, Exception):
+        except (json.JSONDecodeError, OSError):
             continue
+        if not isinstance(record, dict):
+            continue
+        mid = record_meeting_id(record, canon, jf.name)
+        if mid:
+            record["_file"] = jf.name
+            by_meeting[canon.get(mid, mid)].append(record)
 
     return dict(by_meeting)
 
@@ -261,7 +394,6 @@ def merge_records(meeting_id, records, doc_dates=None):
         if r.get("date"):
             dates.append(r["date"])
 
-    from collections import Counter
     meeting_date = Counter(dates).most_common(1)[0][0] if dates else ""
     dates = []  # reset for second pass
 
@@ -364,6 +496,7 @@ def merge_records(meeting_id, records, doc_dates=None):
         "council_positions": all_positions,
         "public_comments": all_comments,
         "key_quotes": all_quotes,
+        "fact_check": _sum_fact_checks(records),
         "procedural_only": len(all_votes) == 0 and len(all_housing) == 0 and len(all_fiscal) == 0,
     }
 
@@ -390,10 +523,39 @@ def find_changed_meetings(by_meeting, state):
     """Find meetings where source count changed since last merge."""
     changed = []
     for mid, records in by_meeting.items():
-        prev_count = state.get(mid, {}).get("source_count", 0)
-        if len(records) != prev_count:
+        prev = state.get(mid, {})
+        if "source_files" in prev:
+            if prev["source_files"] != source_files(records):
+                changed.append(mid)
+        elif len(records) != prev.get("source_count", 0):
             changed.append(mid)
     return changed
+
+
+def source_files(records):
+    """Each source record file with its mtime, so a re-checked record re-merges."""
+    out = []
+    for r in records:
+        name = r.get("_file", "")
+        try:
+            mtime = int((STRUCTURED_DIR / name).stat().st_mtime)
+        except OSError:
+            mtime = 0
+        out.append(f"{name}@{mtime}")
+    return sorted(out)
+
+
+def prune_stale(by_meeting, state):
+    """Delete merged records for ids no longer produced (regrouped or gone)."""
+    removed = []
+    for jf in MERGED_DIR.glob("*.json"):
+        if jf.stem not in by_meeting:
+            jf.unlink()
+            removed.append(jf.stem)
+    for mid in list(state):
+        if mid not in by_meeting:
+            del state[mid]
+    return removed
 
 
 def cmd_merge(args):
@@ -414,7 +576,20 @@ def cmd_merge(args):
     else:
         to_merge = find_changed_meetings(by_meeting, state)
 
+    existing = len(list(MERGED_DIR.glob("*.json")))
+    if existing and len(by_meeting) < existing / 2:
+        # Half the meetings gone at once is a broken input (no meeting dirs
+        # found, wrong data dir), not a regrouping: do not delete on it.
+        raise SystemExit(f"Refusing to prune: {len(by_meeting)} meetings now vs "
+                         f"{existing} merged records on disk")
+    removed = [] if args.meeting else prune_stale(by_meeting, state)
+    if removed:
+        print(f"Removed {len(removed)} merged records now joined to another meeting")
+
     if not to_merge:
+        save_state(state)
+        if removed:
+            rebuild_combined()
         print("All meetings up to date.")
         return
 
@@ -431,6 +606,7 @@ def cmd_merge(args):
 
         state[mid] = {
             "source_count": len(records),
+            "source_files": source_files(records),
             "doc_types": merged["doc_types"],
         }
 
@@ -447,6 +623,20 @@ def cmd_merge(args):
               and mid in by_meeting and len(by_meeting[mid]) > state.get(mid, {}).get("prev_count", 0)]
     if gained:
         print(f"\n{len(gained)} meetings gained new sources since last merge")
+
+
+def _sum_fact_checks(records):
+    """Totals of the per-document fact checks (transforms/fact_check.py)."""
+    total, unchecked = Counter(), 0
+    for r in records:
+        fc = r.get("fact_check")
+        if isinstance(fc, dict):
+            total.update({k: v for k, v in fc.items() if isinstance(v, int)})
+        else:
+            unchecked += 1
+    out = dict(sorted(total.items()))
+    out["unchecked_sources"] = unchecked
+    return out
 
 
 def cmd_check(args):

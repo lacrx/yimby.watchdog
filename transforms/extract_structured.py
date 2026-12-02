@@ -35,6 +35,7 @@ from civic_utils import (all_docs_dirs, all_meetings_dirs, load_json, agency_dat
                          agency_docs_dir, load_agencies, claude_p_command,
                          failure_entry, report_exception, report_failure)
 from transforms.triage import predict_relevance, is_numeric_chunk, numeric_ratio
+from transforms.fact_check import check_record
 import config
 
 DATA_DIR = REPO_ROOT / "data"
@@ -237,7 +238,8 @@ def _drop_stray_keys(record):
             or k.startswith("_") or k.endswith("_note")}
 
 
-_KEPT_EXTRA_KEYS = {"advocacy_score", "advocacy_reason", "notes", "permit_items"}
+_KEPT_EXTRA_KEYS = {"advocacy_score", "advocacy_reason", "notes", "permit_items",
+                    "fact_check", "key_quotes_unverified", "council_positions_unverified"}
 
 
 def _normalize_record(raw):
@@ -1748,6 +1750,7 @@ def cmd_extract(args):
                             partial["meeting_id"] = mid
                         partial["_source"] = sf.name
                         partial["_source_type"] = source_type
+                        check_record(partial, text)
                         out_path.write_text(json.dumps(partial, indent=2, default=str))
                         success += 1
                         print(f"  Saved partial extraction ({len(partial.get('votes',[]))}v {len(partial.get('housing_items',[]))}h)")
@@ -1831,6 +1834,7 @@ def cmd_extract(args):
                     record["_source"] = sf.name
                     record["_source_type"] = source_type
                     record = _sanitize_state_legislature_votes(record)
+                    check_record(record, text)
 
                     out_path.write_text(json.dumps(record, indent=2, default=str))
                     success += 1
