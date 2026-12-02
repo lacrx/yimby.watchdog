@@ -23,7 +23,7 @@ import os
 import re
 import sys
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -32,7 +32,8 @@ sys.path.insert(0, str(REPO_ROOT))
 import requests
 from bs4 import BeautifulSoup
 
-from civic_utils import download_pdf, extract_text, save_json, load_json, agency_data_dir, rebuild_doc_index, log_discovery
+from civic_utils import (download_pdf, extract_text, save_json, load_json, agency_data_dir,
+                         rebuild_doc_index, log_discovery, log_failure, RECHECK_DAYS)
 import config
 
 DATA_DIR = agency_data_dir("nctd")
@@ -42,6 +43,24 @@ SUMMARIES_DIR = DATA_DIR / "summaries"
 STATE_FILE = DATA_DIR / "state.json"
 
 BOARD_AGENDA_URL = "https://gonctd.com/boardagenda/"
+# gonctd.com is WordPress. Its media library lists every uploaded PDF, linked or not.
+MEDIA_API_URL = "https://gonctd.com/wp-json/wp/v2/media"
+UA = "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0"
+
+# "Board-Agenda-Packet-November-19-2026.pdf", "PAF-Committee-Agenda-Packet-May-21-2026-1.pdf"
+_PACKET_RE = re.compile(
+    r"^(?P<prefix>[A-Za-z-]*?)-?Agenda-Packet-(?P<month>[A-Za-z]+)-(?P<day>\d{1,2})-(?P<year>20\d\d)",
+    re.IGNORECASE,
+)
+# Filename prefix as NCTD writes it, to the meeting type the listing prints.
+_PACKET_BODIES = {
+    "board": "Regular Board Meeting",
+    "regular-board": "Regular Board Meeting",
+    "board-workshop": "Board Workshop",
+    "paf-committee": "PAF Committee",
+    "mspbd-committee": "MSPBD Committee",
+    "executive-committee": "Executive Committee",
+}
 
 DEFAULT_WATCH_KEYWORDS = [
     "housing", "TOD", "transit-oriented", "density", "affordable",
@@ -152,6 +171,86 @@ def parse_meetings(html):
     return meetings
 
 
+def _packet_key(filename):
+    """(meeting type, MM/DD/YYYY) a packet filename names, or None."""
+    hit = _PACKET_RE.match(filename)
+    if not hit:
+        return None
+    prefix = re.sub(r"^((nctd|revised)-)+", "", hit.group("prefix").lower())
+    body = _PACKET_BODIES.get(prefix)
+    if not body:
+        return None
+    for fmt in ("%B %d %Y", "%b %d %Y"):
+        try:
+            dt = datetime.strptime(f"{hit.group('month')} {hit.group('day')} {hit.group('year')}", fmt)
+            return body, dt.strftime("%m/%d/%Y")
+        except ValueError:
+            continue
+    return None
+
+
+def match_media_packets(meetings, media):
+    """Packet URLs from the media library for listed meetings that link none.
+
+    `media` is the REST API's rows ({date, source_url}). When NCTD uploads
+    several versions ("-1", "-REVISED"), the newest upload wins. Returns {id: url}.
+    """
+    newest = {}
+    for row in sorted(media, key=lambda r: r.get("date", "")):
+        url = row.get("source_url") or ""
+        key = _packet_key(url.rsplit("/", 1)[-1])
+        if key:
+            newest[key] = url
+    found = {}
+    for m in meetings:
+        if m.get("pdf_url"):
+            continue
+        url = newest.get((m["body"].removeprefix("NCTD "), m["date"]))
+        if url:
+            found[m["id"]] = url
+    return found
+
+
+def fetch_media_pdfs(since_days):
+    """PDFs uploaded to gonctd.com in the last `since_days` days."""
+    after = (datetime.now() - timedelta(days=since_days)).strftime("%Y-%m-%dT00:00:00")
+    rows = []
+    for page in range(1, 6):
+        resp = requests.get(MEDIA_API_URL, timeout=30, headers={"User-Agent": UA}, params={
+            "mime_type": "application/pdf", "after": after, "per_page": 100,
+            "page": page, "_fields": "date,source_url",
+        })
+        resp.raise_for_status()
+        batch = resp.json()
+        rows += batch
+        if len(batch) < 100:
+            break
+    return rows
+
+
+def fill_unlinked_packets(meetings):
+    """Point listed meetings with no Agenda link at a packet NCTD uploaded anyway.
+
+    NCTD sometimes uploads a packet and never links it: the 2026-11-19 board
+    packet went up on 2026-11-13 and the listing still showed bare "Agenda" text
+    on 2026-12-01. A lookup failure is logged and the scrape goes on.
+    """
+    if all(m.get("pdf_url") for m in meetings):
+        return 0
+    try:
+        media = fetch_media_pdfs(RECHECK_DAYS + 60)
+    except (requests.RequestException, ValueError) as e:
+        print(f"  WARNING: NCTD media library lookup failed: {e}")
+        log_failure("nctd", "media lookup", url=MEDIA_API_URL, msg=str(e)[:200])
+        return 0
+    found = match_media_packets(meetings, media)
+    for m in meetings:
+        if m["id"] in found:
+            m["pdf_url"] = found[m["id"]]
+            print(f"  Unlinked packet found for {m['body']} {m['date']}: {m['pdf_url']}")
+    return len(found)
+
+
 def mark_moved_meetings(parsed):
     """Flag meeting dirs whose date no longer appears on the live page.
 
@@ -230,6 +329,7 @@ def cmd_fetch(args):
         sys.exit(3)
 
     mark_moved_meetings(meetings)
+    fill_unlinked_packets(meetings)
 
     for m in meetings:
         mid = m["id"]
@@ -250,6 +350,13 @@ def cmd_fetch(args):
             if download_pdf(m["pdf_url"], pdf_path):
                 text = extract_text(pdf_path)
                 print(f"  Extracted {len(text)} chars")
+                age = (datetime.now() - datetime.strptime(m["date"], "%m/%d/%Y")).days
+                if not text.strip() and age <= RECHECK_DAYS:
+                    # A truncated upload passes the %PDF check and yields no text
+                    # (2025-10-28's packet is 192 KiB cut short on every host).
+                    print(f"  ERROR: NCTD: packet has no extractable text: {m['pdf_url']}")
+                    log_failure("nctd", "extract text", url=m["pdf_url"],
+                                msg="PDF has no extractable text")
             else:
                 print(f"  No PDF available")
 

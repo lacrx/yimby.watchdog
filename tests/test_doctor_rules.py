@@ -151,8 +151,8 @@ class AdvertisedDocuments(unittest.TestCase):
             {"documents": [{"title": "Agenda"}]}))
 
     def test_nctd_row_with_no_packet_does_not_count(self):
-        # gonctd.com listed the 2026-11-19 board meeting with no agenda packet and no
-        # video, verified against the live page on 2026-11-23.
+        # gonctd.com listed the 2026-11-19 board meeting with no packet link. The
+        # packet was in the media library all along; scrapers/nctd.py now finds it.
         self.assertFalse(pipeline_doctor._advertises_document(
             {"body": "NCTD Regular Board Meeting", "date": "11/19/2026",
              "pdf_url": None, "video_url": None}))
