@@ -583,6 +583,15 @@ RC=0
 timeout -k 30 1800 python3 transforms/fact_check.py < /dev/null >> data/fact-check.log 2>&1 || RC=$?
 [ "$RC" -ne 0 ] && phase_warning "Fact check failed." "Fact check" "$RC" data/fact-check.log
 
+# ── 2a.1: A model rereads housing votes and unit counts (2020+, nightly only) ──
+# Subscription claude -p, 20 minutes a night, newest first; a usage limit ends it.
+if [ -z "$HOT_ONLY" ]; then
+    RC=0
+    timeout -k 30 1800 python3 transforms/fact_verify.py --minutes 20 < /dev/null \
+        >> data/fact-verify.log 2>&1 || RC=$?
+    [ "$RC" -ne 0 ] && phase_warning "Reader check failed." "Reader check" "$RC" data/fact-verify.log
+fi
+
 # ── 2a: Merge per-document records into per-meeting records ──
 log "Merging per-meeting records..."
 MERGE_RC=0
