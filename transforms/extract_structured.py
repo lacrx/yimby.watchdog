@@ -81,7 +81,7 @@ Schema:
   "agency": "string — the agency or jurisdiction name from the document",
   "doc_type": "agenda | minutes | staff_report | transcript | agenda_packet",
   "votes": [
-    {{"item_id": "agenda item number or short label (e.g. 'item-7', 'PH-1')", "item": "description", "result": "approved 4-1 | denied | tabled | continued", "yes": ["names"], "no": ["names"], "abstain": ["names"]}}
+    {{"item_id": "agenda item number or short label (e.g. 'item-7', 'PH-1')", "item": "description", "result": "approved 4-1 | denied | tabled | continued", "yes": ["names"], "no": ["names"], "abstain": ["names"], "meeting_date": "YYYY-MM-DD the vote was cast, only if the document says it was cast at an earlier meeting"}}
   ],
   "housing_items": [
     {{"item_id": "same label as matching vote if voted on", "type": "zoning | density | permit | affordable | adu | transit_oriented | state_compliance", "description": "...", "address": "if mentioned", "units": null_or_number, "outcome": "approved | denied | continued | discussed", "filing_numbers": ["D26-00001", "BLDG26-0001"], "applicant": "developer or applicant name if mentioned", "state_law_flags": ["{_state_law_flags_str}"]}}
@@ -109,6 +109,8 @@ Rules:
 - Dates must be YYYY-MM-DD format.
 - Extract ALL votes, housing items, and dollar amounts — do not summarize or omit.
 - EXCLUDE state legislature activity: agenda packets often contain legislative tracking tables listing state bill status (AB/SB numbers with Assembly/Senate committee votes). These are NOT local board votes. Only record votes taken by the local body itself. Indicators of state-level activity to exclude: bill numbers (AB ###, SB ###) as the primary subject with no local action (adopt/oppose/support resolution), vote tallies exceeding the board's size, references to Assembly/Senate committees.
+- Votes are votes the body took AT THIS MEETING. Packets reprint old resolutions and minutes, and staff reports recount earlier actions ("On November 1, 2023, the City Council voted 3-2 to..."). Do not record those as this meeting's votes. If an earlier vote matters, describe it in housing_items as history; if you do record it as a vote, set its meeting_date to the date it was cast.
+- A dollar figure that a member of the public suggests or estimates is a public comment, not a fiscal item. Put it in public_comments.
 - Return ONLY the JSON object. No other text.
 
 Document text:
