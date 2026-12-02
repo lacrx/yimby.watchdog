@@ -493,10 +493,12 @@ def _advertises_document(m):
     """Does a meeting row point at a document the pipeline could have downloaded?
 
     A row with no document URL at all is the source publishing nothing, which is
-    not a scraper failure and not actionable: NCTD's 2026-11-19 board meeting is
-    listed on gonctd.com with no agenda packet and no video (verified against the
-    live page on 2026-11-23), and two La Mesa Planning Commission rows carry a
-    null `agenda_url`. A meeting-page link is not a document, so `detail_url`,
+    not a scraper failure and not actionable here, and two La Mesa Planning
+    Commission rows carry a null `agenda_url`. NCTD's 2026-11-19 board row was
+    the example until 2026-12-01, when it turned out NCTD had uploaded that
+    packet on 2026-11-13 without linking it. `scrapers/nctd.py` now looks such
+    packets up in the WordPress media library, so a source that uploads without
+    linking has to be handled in its scraper; this check cannot see it. A meeting-page link is not a document, so `detail_url`,
     `folder_url` and `escribe_meeting_url` deliberately do not count here.
 
     Cost: a scraper that breaks by dropping document URLs from rows it still
