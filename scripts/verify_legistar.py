@@ -44,8 +44,7 @@ def fetch_all_legistar_meetings(years):
     for year in years:
         print(f"  Fetching Legistar calendar {year}...")
         try:
-            html = fetch_calendar_page(year)
-            meetings = parse_meetings(html)
+            meetings = [m for html in fetch_calendar_page(year) for m in parse_meetings(html)]
             for m in meetings:
                 if m["id"]:
                     all_meetings[m["id"]] = m
