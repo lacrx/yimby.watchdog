@@ -7,13 +7,18 @@ Seen 2026-11: the model sometimes echoes junk top-level keys ("hhh", "prompt",
     python3 -m unittest discover -s tests -v
 """
 
+import json
 import sys
+import tempfile
 import unittest
+from argparse import Namespace
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
+from transforms import extract_structured as es  # noqa: E402
 from transforms.extract_structured import _normalize_record  # noqa: E402
 
 
@@ -30,6 +35,30 @@ class StrayKeys(unittest.TestCase):
 
     def test_record_without_votes_rejected(self):
         self.assertIsNone(_normalize_record({"hhh": "1"}))
+
+
+class Clean(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        (self.dir / "bad.json").write_text(json.dumps({"votes": [1], "hhh": "1"}))
+        (self.dir / "good.json").write_text(json.dumps({"votes": [], "notes": "n"}))
+        (self.dir / "state.json").write_text(json.dumps({"hhh": 1}))  # not a record
+        p = mock.patch.object(es, "STRUCTURED_DIR", self.dir)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def read(self, name):
+        return json.loads((self.dir / name).read_text())
+
+    def test_dry_run_writes_nothing(self):
+        es.cmd_clean(Namespace(dry_run=True))
+        self.assertIn("hhh", self.read("bad.json"))
+
+    def test_clean_rewrites_only_records_with_stray_keys(self):
+        es.cmd_clean(Namespace(dry_run=False))
+        self.assertEqual(self.read("bad.json"), {"votes": [1]})
+        self.assertEqual(self.read("good.json"), {"votes": [], "notes": "n"})
+        self.assertEqual(self.read("state.json"), {"hhh": 1})
 
 
 if __name__ == "__main__":

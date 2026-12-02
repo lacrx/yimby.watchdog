@@ -630,8 +630,10 @@ def cmd_stats(args):
 
 
 def stale_months():
-    """Return [(month, "missing"|"changed")] for digests that no longer match their inputs."""
-    MONTHLY_DIR.mkdir(parents=True, exist_ok=True)
+    """Return [(month, "missing"|"changed")] for digests that no longer match their inputs.
+
+    Read-only: the doctor calls this from --dry-run.
+    """
     meetings_by_month = load_meetings_by_month()
     permits_by_month = load_permits_by_month()
     approved_by_month = load_permits_approved_by_month()
