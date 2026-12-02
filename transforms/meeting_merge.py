@@ -299,12 +299,19 @@ def merge_records(meeting_id, records, doc_dates=None):
         if date_matches:
             when = record_date or meeting_date
             votes = r.get("votes", [])
-            recap_ids = {v.get("item_id") for v in votes
-                         if is_recap_vote(v, when) and v.get("item_id")}
-            all_votes.extend(v for v in votes if not is_recap_vote(v, when))
-            all_positions.extend(
-                p for p in r.get("council_positions", [])
-                if not (isinstance(p, dict) and p.get("item_id") in recap_ids))
+            recaps = [v for v in votes if is_recap_vote(v, when)]
+            current = [v for v in votes if not is_recap_vote(v, when)]
+            recap_ids = {v.get("item_id") for v in recaps if v.get("item_id")}
+            all_votes.extend(current)
+            # A record whose every vote is a recap (a staff report recounting
+            # an old decision) has no current vote for a position to rest on,
+            # and its positions often carry no item_id to match.
+            if recaps and not current:
+                positions = []
+            else:
+                positions = [p for p in r.get("council_positions", [])
+                             if not (isinstance(p, dict) and p.get("item_id") in recap_ids)]
+            all_positions.extend(positions)
             all_quotes.extend(r.get("key_quotes", []))
 
         # Housing, fiscal, legal always included — historical context is relevant

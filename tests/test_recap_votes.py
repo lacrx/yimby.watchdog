@@ -46,6 +46,14 @@ class RecapVotes(unittest.TestCase):
         self.assertEqual([v["item_id"] for v in merged["votes"]], ["item-31"])
         self.assertEqual([p["member"] for p in merged["council_positions"]], ["Weiss"])
 
+    def test_all_recap_record_drops_unlinked_positions(self):
+        # The Feb 2026 CCC packet: positions carry no item_id, every vote is a recap.
+        rec = {"date": "2026-02-05", "_file": "ccc-2026-02-x.json", "votes": [RECAP],
+               "council_positions": [{"member": "Keim", "stance": "anti_housing"}]}
+        merged = merge_records("m1", [rec])
+        self.assertEqual(merged["votes"], [])
+        self.assertEqual(merged["council_positions"], [])
+
 
 if __name__ == "__main__":
     unittest.main()
