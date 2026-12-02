@@ -146,6 +146,10 @@
    "severity": "backlog"
   },
   {
+   "finding": "72 monthly digest(s) stale against their inputs (latest: 2026-08, 2026-09, 2026-10, 2026-11, 2026-12); monthly_rollup did not rebuild them",
+   "severity": "degraded"
+  },
+  {
    "finding": "California Coastal Commission fetch had 4 error(s) in recent log",
    "severity": "degraded"
   },

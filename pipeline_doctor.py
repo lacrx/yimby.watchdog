@@ -1188,6 +1188,24 @@ def diagnose(dry_run=False):
         diagnosis["findings"].append(finding)
         print(f"  FINDING: {finding}")
 
+    # ─── Finding: monthly digests behind their inputs ───
+    # The rollup used to rebuild one month a night, oldest first, and logged
+    # "done" while 2026-11 sat three weeks stale. Recent months are what the
+    # summaries read, so name them.
+    try:
+        from transforms.monthly_rollup import stale_months
+        stale = stale_months()
+    except Exception as e:  # a broken check must not hide the rest of the diagnosis
+        stale = []
+        print(f"  note: monthly digest check failed: {e}")
+    if stale:
+        months = [m for m, _ in stale]
+        shown = ", ".join(months[-5:])
+        finding = (f"{len(stale)} monthly digest(s) stale against their inputs "
+                   f"(latest: {shown}); monthly_rollup did not rebuild them")
+        diagnosis["findings"].append(finding)
+        print(f"  FINDING: {finding}")
+
     # ─── Finding: meetings with no documents ───
 
     cancel_re = re.compile(r"cancel", re.I)
