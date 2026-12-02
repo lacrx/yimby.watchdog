@@ -634,8 +634,10 @@ def main():
     parser.add_argument("--force", action="store_true", help="Rebuild all months")
     parser.add_argument("--month", help="Rebuild specific month (YYYY-MM)")
     parser.add_argument("--stats", action="store_true", help="Show monthly stats")
-    parser.add_argument("--max-rebuilds", type=int, default=1,
-                        help="Max months to rebuild per run (0=unlimited, default: 1)")
+    # Default unlimited: a full pass over every month takes ~2s, and a cap of 1
+    # left recent months stale for weeks behind a queue of old ones.
+    parser.add_argument("--max-rebuilds", type=int, default=0,
+                        help="Max months to rebuild per run (0=unlimited, the default)")
     parser.add_argument("--check", action="store_true", help="List months needing rebuild")
 
     args = parser.parse_args()
