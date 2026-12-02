@@ -2,9 +2,16 @@
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scrapers"))
-import nctd  # noqa: E402
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "scrapers"))
+import config  # noqa: E402
+
+# nctd reads config at import; CI has neither config.local.yaml nor AWS.
+with mock.patch.object(config, "_load", return_value={}):
+    import nctd  # noqa: E402
 
 CDN = "https://d4lp5oxce4dvw.cloudfront.net/wp-content/uploads/"
 
