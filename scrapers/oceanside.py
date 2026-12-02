@@ -593,10 +593,20 @@ def cmd_fetch(args):
 
     mark_superseded_hash_rows()
     mark_stale_orphans(meetings)
+
     state["last_fetch"] = datetime.now().isoformat()
     rebuild_doc_index("oceanside", state, DOCS_DIR)
     save_state(state)
     log_discovery("oceanside", meetings_found=len(meetings), meetings_new=len(meetings) - skipped)
+
+    # Commissions left Legistar in 2025; their documents are on the records site.
+    # Runs after the Legistar state is saved, and a failure raises (the pipeline
+    # logs the phase error) rather than passing as a quiet night.
+    print("\nFetching commission documents from records.ci.oceanside.ca.us...")
+    import oceanside_records
+    oceanside_records.fetch(len(years), state)
+    rebuild_doc_index("oceanside", state, DOCS_DIR)
+    save_state(state)
     print(f"\nDone. Data stored in {DATA_DIR}")
 
 
