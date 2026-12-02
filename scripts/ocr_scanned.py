@@ -160,17 +160,18 @@ def mark_failed(skip_path, err):
 def ocr_pdf(pdf_path, txt_path):
     env = tool_env()
     timeout = ocr_timeout(page_count(pdf_path, env), pdf_path)
-    with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as tmp_pdf, \
-         tempfile.NamedTemporaryFile(suffix=".txt", delete=False) as tmp_txt:
-        tmp_pdf_path = tmp_pdf.name
+    with tempfile.NamedTemporaryFile(suffix=".txt", delete=False) as tmp_txt:
         tmp_txt_path = tmp_txt.name
 
     try:
+        # Only the sidecar text is kept, so no output PDF: building one cost a
+        # 638-page packet 10+ minutes and a 690 MB temp file after OCR was done.
         result = subprocess.run(
             [sys.executable, "-m", "ocrmypdf",
              "--force-ocr", "--sidecar", tmp_txt_path,
+             "--output-type", "none", "--optimize", "0",
              "--skip-big", "50",
-             str(pdf_path), tmp_pdf_path],
+             str(pdf_path), "-"],
             capture_output=True, text=True, timeout=timeout, env=env
         )
         if result.returncode != 0:
@@ -191,9 +192,8 @@ def ocr_pdf(pdf_path, txt_path):
     except subprocess.TimeoutExpired:
         return None, f"timeout ({timeout}s)"
     finally:
-        for f in [tmp_pdf_path, tmp_txt_path]:
-            if os.path.exists(f):
-                os.unlink(f)
+        if os.path.exists(tmp_txt_path):
+            os.unlink(tmp_txt_path)
 
 
 def main():
