@@ -694,6 +694,17 @@ NEW_EXTRACTIONS=$((EXTRACT_AFTER - EXTRACT_BEFORE))
 
 if [ "$NEW_EXTRACTIONS" -gt 0 ]; then
     log "Extractions: $HOT_EXTRACTIONS hot + $((NEW_EXTRACTIONS - HOT_EXTRACTIONS)) cold = $NEW_EXTRACTIONS total."
+    # Phase 2 ran before extraction, so fold tonight's records in now rather than tomorrow.
+    log "Re-merging meetings and digests with the new extractions..."
+    RC=0
+    python3 transforms/meeting_merge.py >> data/meeting-merge.log 2>&1 || RC=$?
+    [ "$RC" -ne 0 ] && phase_warning "Post-extraction meeting merge failed." \
+        "Meeting merge (post-extract)" "$RC" data/meeting-merge.log
+    RC=0
+    python3 transforms/monthly_rollup.py >> data/monthly-rollup.log 2>&1 || RC=$?
+    [ "$RC" -ne 0 ] && phase_warning "Post-extraction monthly rollup failed." \
+        "Monthly rollup (post-extract)" "$RC" data/monthly-rollup.log
+    log "Re-merge done."
 else
     log "No new extractions."
 fi

@@ -118,6 +118,13 @@ _RULES: list[tuple[str, re.Pattern, str]] = [
     # ── degraded: working, and working worse ──
     (
         "degraded",
+        re.compile(r"monthly digest\(s\) stale against their inputs", re.I),
+        "Every record is kept; only the rollup the summaries read is late. "
+        "The rollup rebuilds all stale months each run, so this persisting "
+        "means the rollup phase is failing, which logs its own error.",
+    ),
+    (
+        "degraded",
         re.compile(r"^Slow phase:", re.I),
         "Slow is not broken. 452 of the recorded findings are slow phases and "
         "none of them cost a document.",

@@ -629,13 +629,55 @@ def cmd_stats(args):
     print(f"\n{len(digests)} monthly digests")
 
 
+def stale_months():
+    """Return [(month, "missing"|"changed")] for digests that no longer match their inputs.
+
+    Read-only: the doctor calls this from --dry-run.
+    """
+    meetings_by_month = load_meetings_by_month()
+    permits_by_month = load_permits_by_month()
+    approved_by_month = load_permits_approved_by_month()
+    issued_by_month = load_permits_issued_by_month()
+    planning_by_month = load_planning_by_month()
+    intel_by_month = load_intel_by_month()
+    project_index, _ = load_projects()
+    all_months = sorted(set(
+        list(meetings_by_month.keys()) +
+        list(permits_by_month.keys()) +
+        list(approved_by_month.keys()) +
+        list(issued_by_month.keys()) +
+        list(planning_by_month.keys()) +
+        list(intel_by_month.keys())
+    ))
+    stale = []
+    for month in all_months:
+        digest = merge_month(
+            month,
+            meetings_by_month.get(month, []),
+            permits_by_month.get(month, []),
+            intel_by_month.get(month, []),
+            project_index,
+            planning_by_month.get(month, []),
+            approved_by_month.get(month, []),
+            issued_by_month.get(month, []),
+        )
+        out_path = MONTHLY_DIR / f"{month}.json"
+        if not out_path.exists():
+            stale.append((month, "missing"))
+        elif json.loads(out_path.read_text()).get("_source_hash") != digest["_source_hash"]:
+            stale.append((month, "changed"))
+    return stale
+
+
 def main():
     parser = argparse.ArgumentParser(description="Build monthly digests from all data sources")
     parser.add_argument("--force", action="store_true", help="Rebuild all months")
     parser.add_argument("--month", help="Rebuild specific month (YYYY-MM)")
     parser.add_argument("--stats", action="store_true", help="Show monthly stats")
-    parser.add_argument("--max-rebuilds", type=int, default=1,
-                        help="Max months to rebuild per run (0=unlimited, default: 1)")
+    # Default unlimited: a full pass over every month takes ~2s, and a cap of 1
+    # left recent months stale for weeks behind a queue of old ones.
+    parser.add_argument("--max-rebuilds", type=int, default=0,
+                        help="Max months to rebuild per run (0=unlimited, the default)")
     parser.add_argument("--check", action="store_true", help="List months needing rebuild")
 
     args = parser.parse_args()
@@ -643,42 +685,7 @@ def main():
     if args.stats:
         cmd_stats(args)
     elif args.check:
-        # Quick check: compute hashes and compare
-        MONTHLY_DIR.mkdir(parents=True, exist_ok=True)
-        meetings_by_month = load_meetings_by_month()
-        permits_by_month = load_permits_by_month()
-        approved_by_month = load_permits_approved_by_month()
-        issued_by_month = load_permits_issued_by_month()
-        planning_by_month = load_planning_by_month()
-        intel_by_month = load_intel_by_month()
-        project_index, _ = load_projects()
-        all_months = sorted(set(
-            list(meetings_by_month.keys()) +
-            list(permits_by_month.keys()) +
-            list(approved_by_month.keys()) +
-            list(issued_by_month.keys()) +
-            list(planning_by_month.keys()) +
-            list(intel_by_month.keys())
-        ))
-        stale = []
-        for month in all_months:
-            digest = merge_month(
-                month,
-                meetings_by_month.get(month, []),
-                permits_by_month.get(month, []),
-                intel_by_month.get(month, []),
-                project_index,
-                planning_by_month.get(month, []),
-                approved_by_month.get(month, []),
-                issued_by_month.get(month, []),
-            )
-            out_path = MONTHLY_DIR / f"{month}.json"
-            if not out_path.exists():
-                stale.append((month, "missing"))
-            else:
-                existing = json.loads(out_path.read_text())
-                if existing.get("_source_hash") != digest["_source_hash"]:
-                    stale.append((month, "changed"))
+        stale = stale_months()
         if stale:
             print(f"{len(stale)} months need rebuild:")
             for month, reason in stale:

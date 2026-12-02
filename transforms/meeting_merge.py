@@ -197,6 +197,38 @@ def filename_date_matches(filename, meeting_date):
     return file_year == meeting_year
 
 
+# "Resolution No. 2019-253 ...", "Ordinance 23-OR0749-1: ...", "Res. 2024-183R".
+# The number carries the year it was adopted. OCR turns the O of "OR" into a
+# zero ("23-0R0749-1"), so a leading 0 before the letters is allowed.
+_NUMBERED_ACT = re.compile(
+    r"^\s*(?:(?:City\s+)?Council\s+)?(?:Resolution|Ordinance|Res\.|Ord\.)\s*(?:No\.?\s*)?"
+    r"(?:(\d{2})-0?[A-Z]{1,3}\d|((?:19|20)\d{2})-\d)",
+    re.I,
+)
+
+
+def is_recap_vote(vote, meeting_date):
+    """True when a vote was cast at an earlier meeting and only recounted here.
+
+    Packets reprint old resolutions and staff reports recount old votes, and
+    extraction records them as votes at this meeting: a 2026 Coastal Commission
+    packet quoting Oceanside's 2023 density-cap resolution became a 2026 3-2
+    vote by a member no longer on the council. Two signals:
+      - the vote's own meeting_date (set by extraction) is earlier than the meeting
+      - its item is a resolution/ordinance numbered two or more years before it
+    """
+    if not isinstance(vote, dict) or not meeting_date:
+        return False
+    cast = str(vote.get("meeting_date") or "")
+    if re.match(r"\d{4}-\d{2}-\d{2}", cast) and cast < meeting_date[:10]:
+        return True
+    m = _NUMBERED_ACT.match(vote.get("item") or "")
+    if m and meeting_date[:4].isdigit():
+        year = 2000 + int(m.group(1)) if m.group(1) else int(m.group(2))
+        return year <= int(meeting_date[:4]) - 2
+    return False
+
+
 def merge_records(meeting_id, records, doc_dates=None):
     """Merge multiple document records into one consolidated meeting record.
 
@@ -265,8 +297,21 @@ def merge_records(meeting_id, records, doc_dates=None):
         })
 
         if date_matches:
-            all_votes.extend(r.get("votes", []))
-            all_positions.extend(r.get("council_positions", []))
+            when = record_date or meeting_date
+            votes = r.get("votes", [])
+            recaps = [v for v in votes if is_recap_vote(v, when)]
+            current = [v for v in votes if not is_recap_vote(v, when)]
+            recap_ids = {v.get("item_id") for v in recaps if v.get("item_id")}
+            all_votes.extend(current)
+            # A record whose every vote is a recap (a staff report recounting
+            # an old decision) has no current vote for a position to rest on,
+            # and its positions often carry no item_id to match.
+            if recaps and not current:
+                positions = []
+            else:
+                positions = [p for p in r.get("council_positions", [])
+                             if not (isinstance(p, dict) and p.get("item_id") in recap_ids)]
+            all_positions.extend(positions)
             all_quotes.extend(r.get("key_quotes", []))
 
         # Housing, fiscal, legal always included — historical context is relevant

@@ -81,7 +81,7 @@ Schema:
   "agency": "string — the agency or jurisdiction name from the document",
   "doc_type": "agenda | minutes | staff_report | transcript | agenda_packet",
   "votes": [
-    {{"item_id": "agenda item number or short label (e.g. 'item-7', 'PH-1')", "item": "description", "result": "approved 4-1 | denied | tabled | continued", "yes": ["names"], "no": ["names"], "abstain": ["names"]}}
+    {{"item_id": "agenda item number or short label (e.g. 'item-7', 'PH-1')", "item": "description", "result": "approved 4-1 | denied | tabled | continued", "yes": ["names"], "no": ["names"], "abstain": ["names"], "meeting_date": "YYYY-MM-DD the vote was cast, only if the document says it was cast at an earlier meeting"}}
   ],
   "housing_items": [
     {{"item_id": "same label as matching vote if voted on", "type": "zoning | density | permit | affordable | adu | transit_oriented | state_compliance", "description": "...", "address": "if mentioned", "units": null_or_number, "outcome": "approved | denied | continued | discussed", "filing_numbers": ["D26-00001", "BLDG26-0001"], "applicant": "developer or applicant name if mentioned", "state_law_flags": ["{_state_law_flags_str}"]}}
@@ -109,6 +109,8 @@ Rules:
 - Dates must be YYYY-MM-DD format.
 - Extract ALL votes, housing items, and dollar amounts — do not summarize or omit.
 - EXCLUDE state legislature activity: agenda packets often contain legislative tracking tables listing state bill status (AB/SB numbers with Assembly/Senate committee votes). These are NOT local board votes. Only record votes taken by the local body itself. Indicators of state-level activity to exclude: bill numbers (AB ###, SB ###) as the primary subject with no local action (adopt/oppose/support resolution), vote tallies exceeding the board's size, references to Assembly/Senate committees.
+- Votes are votes the body took AT THIS MEETING. Packets reprint old resolutions and minutes, and staff reports recount earlier actions ("On November 1, 2023, the City Council voted 3-2 to..."). Do not record those as this meeting's votes. If an earlier vote matters, describe it in housing_items as history; if you do record it as a vote, set its meeting_date to the date it was cast.
+- A dollar figure that a member of the public suggests or estimates is a public comment, not a fiscal item. Put it in public_comments.
 - Return ONLY the JSON object. No other text.
 
 Document text:
@@ -222,11 +224,28 @@ def _extract_json(output):
     return None
 
 
+def _drop_stray_keys(record):
+    """Return record without top-level keys the schema does not define.
+
+    The model occasionally echoes junk keys ("hhh", "prompt", "input", a copy of
+    the whole record as a string). Keep schema keys, "_" metadata, "notes" and
+    "*_note" caveats, "permit_items" (real data the model adds for permit
+    packets), and the scoring fields score_records adds.
+    """
+    return {k: v for k, v in record.items()
+            if k in EXTRACTION_SCHEMA["properties"] or k in _KEPT_EXTRA_KEYS
+            or k.startswith("_") or k.endswith("_note")}
+
+
+_KEPT_EXTRA_KEYS = {"advocacy_score", "advocacy_reason", "notes", "permit_items"}
+
+
 def _normalize_record(raw):
     """Return a valid extraction record dict, or None.
 
     Valid = dict with a 'votes' list (rebuild_combined requires 'votes'). A list of
-    several chunk dicts is merged; a one-element list is unwrapped.
+    several chunk dicts is merged; a one-element list is unwrapped. Stray
+    top-level keys are dropped.
     """
     if isinstance(raw, list):
         dicts = [r for r in raw if isinstance(r, dict)]
@@ -235,7 +254,28 @@ def _normalize_record(raw):
         raw = dicts[0] if len(dicts) == 1 else _merge_records(dicts)
     if not isinstance(raw, dict) or not isinstance(raw.get("votes"), list):
         return None
-    return raw
+    return _drop_stray_keys(raw)
+
+
+def cmd_clean(args):
+    """Drop stray top-level keys from records already on disk."""
+    cleaned = 0
+    for json_file in sorted(STRUCTURED_DIR.glob("*.json")):
+        try:
+            record = json.loads(json_file.read_text())
+        except (json.JSONDecodeError, OSError):
+            continue
+        if not isinstance(record, dict) or "votes" not in record:
+            continue
+        kept = _drop_stray_keys(record)
+        if len(kept) == len(record):
+            continue
+        dropped = sorted(set(record) - set(kept))
+        print(f"  {json_file.name}: drop {', '.join(dropped)}")
+        if not args.dry_run:
+            json_file.write_text(json.dumps(kept, indent=2, default=str))
+        cleaned += 1
+    print(f"{'Would clean' if args.dry_run else 'Cleaned'} {cleaned} records")
 
 
 def _call_claude(prompt, max_retries=2, schema=None):
@@ -1968,6 +2008,7 @@ def main():
     parser.add_argument("--dry-run", action="store_true", help="Show what would be processed")
     parser.add_argument("--stats", action="store_true", help="Show extraction statistics")
     parser.add_argument("--rebuild", action="store_true", help="Rebuild combined JSONL from existing records")
+    parser.add_argument("--clean", action="store_true", help="Drop stray top-level keys from existing records (with --dry-run: list them)")
     parser.add_argument("--stop-at", type=int, metavar="HOUR", help="Stop extraction at this hour (0-23). Resumes next run.")
     parser.add_argument("--meeting", action="append", metavar="ID", help="Only extract sources for these meeting IDs (repeatable)")
     parser.add_argument("--no-triage", action="store_true", help="Disable ML triage — extract all documents")
@@ -1989,6 +2030,8 @@ def main():
         cmd_tally(args)
     elif args.stats:
         cmd_stats(args)
+    elif args.clean:
+        cmd_clean(args)
     elif args.rebuild:
         STRUCTURED_DIR.mkdir(parents=True, exist_ok=True)
         rebuild_combined(STRUCTURED_DIR)
