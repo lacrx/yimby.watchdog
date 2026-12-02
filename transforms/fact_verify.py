@@ -31,8 +31,10 @@ import re
 import subprocess
 import sys
 import time
+from bisect import bisect_left, bisect_right
 from collections import Counter
 from datetime import datetime
+from itertools import islice
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -46,6 +48,8 @@ SINCE = "2020"
 WINDOW = 1500          # characters of source on each side of an anchor
 MAX_EXCERPT = 40_000   # characters of source per record sent to the model
 VERDICTS = ("supported", "wrong_item", "not_found")
+# Bump when the reading changes enough that earlier verdicts should be redone.
+VERSION = 2
 
 # Same filter the ledger uses to decide a vote is a housing vote.
 _HOUSING = re.compile(
@@ -89,39 +93,78 @@ def describe(kind, item):
             + (f" ({where})" if where else ""))
 
 
+_NUMBER_WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty"]
+
+
 def anchors(kind, item):
-    """Distinctive strings to find this fact's passage by."""
+    """[(text, weight)] to find this fact's passage by. A phrase that states the
+    fact ("8 units", "4-0") outweighs a bare number or a project name."""
+    out = []
     if kind == "housing":
-        out = [str(item.get("units"))]
         u = item.get("units")
-        if isinstance(u, int) and u >= 1000:
-            out.append(f"{u:,}")
+        nums = [str(u)] + ([f"{u:,}"] if isinstance(u, int) and u >= 1000 else [])
+        if isinstance(u, int) and 0 <= u < len(_NUMBER_WORDS):
+            nums.append(_NUMBER_WORDS[u])
+        for n in nums:
+            out.append((n, 1))
+            out += [(f"{n}{sep}{w}", 3) for sep in (" ", "-")
+                    for w in ("unit", "units", "homes", "lots", "dwelling")]
         if item.get("address"):
-            out.append(str(item["address"]))
+            out.append((str(item["address"]), 2))
         text = str(item.get("description") or "")
     else:
-        out = []
-        m = re.search(r"\b\d+\s*-\s*\d+\b", str(item.get("result") or ""))
+        m = re.search(r"\b(\d+)\s*-\s*(\d+)\b", str(item.get("result") or ""))
         if m:
-            out.append(m.group(0))
+            out.append((f"{m.group(1)}-{m.group(2)}", 3))
         text = str(item.get("item") or "")
     words = [w for w in re.findall(r"[A-Za-z][A-Za-z'-]{3,}", text) if w.lower() not in _STOP]
-    out += sorted(words, key=len, reverse=True)[:4]
-    return [a for a in out if a]
+    out += [(w, 1) for w in sorted(set(words), key=len, reverse=True)[:4]]
+    return [(a, w) for a, w in out if a]
+
+
+def _positions(low, anchor, cap=400):
+    pattern = (r"(?<![\w,.])" + re.escape(anchor.lower()) + r"(?![\w,])"
+               if anchor[0].isdigit() else re.escape(anchor.lower()))
+    return [m.start() for m in islice(re.finditer(pattern, low), cap)]
+
+
+def best_spots(low, anchor_list, window, keep=2):
+    """Positions where the most distinct anchors of one fact fall within `window`.
+
+    A long packet names a project in its table of contents, every staff report
+    header and every attachment; the place that also has the unit count or the
+    tally nearby is the one that says it.
+    """
+    hits = [(sorted(_positions(low, a)), w) for a, w in anchor_list]
+    scored = []
+    for pos in {p for h, _ in hits for p in h}:
+        score = sum(w for h, w in hits
+                    if h and bisect_left(h, pos - window) < bisect_right(h, pos + window))
+        scored.append((score, -pos, pos))
+    scored.sort(reverse=True)
+    picked = []
+    for _, _, pos in scored:
+        if all(abs(pos - q) > 2 * window for q in picked):
+            picked.append(pos)
+        if len(picked) == keep:
+            break
+    return picked
 
 
 def excerpt(raw, fact_list, window=WINDOW, cap=MAX_EXCERPT):
-    """The source passages around every fact's anchors, merged, in document order."""
+    """The source passages that best place each fact, in document order.
+
+    Returns (text, whole): whole is True when the full document was sent.
+    """
+    if len(raw) <= cap:
+        return raw, True
     low = raw.lower()
     spans = []
     for kind, _, item in fact_list:
-        for a in anchors(kind, item):
-            pattern = r"(?<![\w,])" + re.escape(a.lower()) + r"(?![\w,])" \
-                if a[0].isdigit() else re.escape(a.lower())
-            for m in list(re.finditer(pattern, low))[:3]:
-                spans.append((max(0, m.start() - window), min(len(raw), m.end() + window)))
+        for pos in best_spots(low, anchors(kind, item), window):
+            spans.append((max(0, pos - window), min(len(raw), pos + window)))
     if not spans:
-        return raw[:cap]
+        return raw[:cap], False
     spans.sort()
     merged = [list(spans[0])]
     for s, e in spans[1:]:
@@ -136,7 +179,7 @@ def excerpt(raw, fact_list, window=WINDOW, cap=MAX_EXCERPT):
         chunk = raw[s:min(e, s + cap - used)]
         parts.append(chunk)
         used += len(chunk)
-    return "\n[...]\n".join(parts)
+    return "\n[...]\n".join(parts), False
 
 
 def build_prompt(record, fact_list, text):
@@ -187,16 +230,21 @@ def parse_verdicts(out, count):
     return got
 
 
-def apply_verdicts(record, fact_list, verdicts):
+def apply_verdicts(record, fact_list, verdicts, whole=True):
+    """Mark facts the reread doubts. "not_found" counts only when the model saw
+    the whole document: in an excerpt, it may only mean the passage was missed."""
     tally = Counter()
     for n, (_, _, item) in enumerate(fact_list, 1):
         verdict, reason = verdicts.get(n, ("unanswered", ""))
+        if verdict == "not_found" and not whole:
+            verdict = "not_in_excerpt"
         tally[verdict] += 1
         if verdict in ("wrong_item", "not_found"):
             item["_reader"] = f"{verdict.replace('_', ' ')}: {reason}".rstrip(": ")
         else:
             item.pop("_reader", None)
-    record["reader_check"] = {"model": MODEL, "at": datetime.now(ZoneInfo("America/Los_Angeles")).date().isoformat(), **tally}
+    today = datetime.now(ZoneInfo("America/Los_Angeles")).date().isoformat()
+    record["reader_check"] = {"v": VERSION, "model": MODEL, "at": today, **tally}
     return tally
 
 
@@ -206,7 +254,7 @@ def candidates(force=False):
     for jf, r in iter_records():
         if str(r.get("date") or "")[:4] < SINCE:
             continue
-        if "reader_check" in r and not force:
+        if (r.get("reader_check") or {}).get("v") == VERSION and not force:
             continue
         fl = facts_of(r)
         if fl:
@@ -235,7 +283,8 @@ def cmd_verify(args):
         raw = source_text(r)
         if raw is None:
             continue
-        prompt = build_prompt(r, fl, excerpt(raw, fl))
+        text, whole = excerpt(raw, fl)
+        prompt = build_prompt(r, fl, text)
         if args.dry_run:
             print(f"--- {jf.name} ({len(prompt)} chars)\n{prompt[:1500]}\n")
             continue
@@ -250,7 +299,7 @@ def cmd_verify(args):
             if failed >= 5 and not done:
                 raise SystemExit("5 failures before any success; stopping") from e
             continue
-        t = apply_verdicts(r, fl, verdicts)
+        t = apply_verdicts(r, fl, verdicts, whole)
         totals.update(t)
         write_record(jf, r)
         done += 1
@@ -266,10 +315,10 @@ def cmd_stats():
         if str(r.get("date") or "")[:4] < SINCE:
             continue
         rc = r.get("reader_check")
-        if rc:
+        if rc and rc.get("v") == VERSION:
             recs += 1
-            t.update({k: v for k, v in rc.items() if k in VERDICTS or k == "unanswered"})
-        elif facts_of(r):
+            t.update({k: v for k, v in rc.items() if k not in ("v", "model", "at")})
+        if (not rc or rc.get("v") != VERSION) and facts_of(r):
             left += 1
     print(f"{recs} records read, {left} still to read")
     for k, v in sorted(t.items()):
