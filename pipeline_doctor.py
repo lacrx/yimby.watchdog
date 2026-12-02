@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
 """
-Pipeline doctor — post-run diagnostics and self-healing.
+Pipeline doctor — the checks for data that silently stopped arriving, and safe self-heals.
 
-Analyzes nightly pipeline logs, identifies errors, applies safe fixes,
-and tracks its own effectiveness across runs.
+A failure that raises or exits nonzero already reaches GlitchTip through
+`civic_utils.log_failure`, `log_phase_error` in civic-pipeline and the SDK's
+excepthook, and the factory triages it there. The doctor covers what never
+raises: an agency gone quiet, permits that stopped, meetings with no documents,
+extraction that stalled, a sign-in that lapsed. Findings worth a person go to
+GlitchTip too (`report_findings`), so there is one queue.
 
 Usage:
     python pipeline_doctor.py              # diagnose + fix
@@ -15,7 +19,6 @@ Called automatically at end of civic-pipeline. Can also run standalone.
 
 import argparse
 import json
-import os
 import re
 import subprocess
 import sys
@@ -26,6 +29,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).parent
 sys.path.insert(0, str(REPO_ROOT))
+import civic_utils
 from civic_utils import (load_agencies, all_docs_dirs, agency_data_dir,
                          agency_docs_dir, agency_meetings_dir, normalize_date,
                          escribe_blocked_until, claude_p_command, permit_jsonl_files)
@@ -54,14 +58,6 @@ STRUCTURED_DIR = DATA_DIR / "structured"
 DIAGNOSIS_LOG = DATA_DIR / "pipeline-doctor.jsonl"
 EXTRACTION_LOG = DATA_DIR / "structured-extraction.log"
 PIPELINE_LOG = DATA_DIR / "pipeline-cron.log"
-ERRORS_LOG = DATA_DIR / "pipeline" / "errors.jsonl"
-PREFLIGHT_HEALTH = DATA_DIR / "preflight-health.json"
-
-SAFE_SKIP_REASONS = {
-    "repeated_auth_blocker": "File blocks extraction repeatedly via auth errors on chunking",
-    "oversized_non_meeting": "Enormous file with no meeting content (plans, drawings, schedules)",
-    "repeated_failure": "Failed extraction 3+ consecutive runs with no progress",
-}
 
 MAX_SOURCE_SIZE_FOR_SKIP = 2_000_000  # 2MB — anything bigger is almost certainly not meeting text
 RUN_WINDOW_DAYS = 7  # window for zero-extraction run counting
@@ -79,228 +75,53 @@ def read_tail(path, lines=500):
     return all_lines[-lines:]
 
 
-def get_extraction_errors(log_lines):
-    """Parse extraction log for error patterns."""
-    errors = {
-        "auth_errors": [],
-        "rate_limits": [],
-        "timeouts": [],
-        "json_parse": [],
-        "failures": [],
-        "circuit_breakers": [],
-        "terminated": [],
-        "session_limit_hits": [],
-    }
-
-    blocking_file = None
-    i = 0
-    while i < len(log_lines):
-        line = log_lines[i].strip()
-
-        if "Auth error" in line:
-            # Look back for the filename
-            for j in range(max(0, i - 5), i):
-                m = re.search(r'\] (.+\.txt)', log_lines[j])
-                if m:
-                    errors["auth_errors"].append(m.group(1))
-                    break
-
-        elif "Rate limit" in line or "rate limit" in line:
-            errors["rate_limits"].append(line)
-
-        elif "timed out" in line:
-            for j in range(max(0, i - 3), i):
-                m = re.search(r'\] (.+\.txt)', log_lines[j])
-                if m:
-                    errors["timeouts"].append(m.group(1))
-                    break
-
-        elif "JSON parse error" in line:
-            for j in range(max(0, i - 3), i):
-                m = re.search(r'\] (.+\.txt)', log_lines[j])
-                if m:
-                    errors["json_parse"].append(m.group(1))
-                    break
-
-        elif line == "FAILED":
-            for j in range(max(0, i - 3), i):
-                m = re.search(r'\] (.+\.txt)', log_lines[j])
-                if m:
-                    errors["failures"].append(m.group(1))
-                    break
-
-        elif "Circuit breaker" in line:
-            errors["circuit_breakers"].append(line)
-
-        elif "Terminated" in line:
-            errors["terminated"].append(line)
-
-        elif "session limit" in line.lower() or "hit your session limit" in line.lower():
-            for j in range(max(0, i - 8), i):
-                m = re.search(r'\] (.+\.txt)', log_lines[j])
-                if m:
-                    errors["session_limit_hits"].append(m.group(1))
-                    break
-
-        i += 1
-
-    return errors
-
-
-def get_structured_failures():
-    """The latest run's failures, read from errors.jsonl rather than parsed out of text.
-
-    This is the structured sibling of get_pipeline_errors, which reconstructs
-    the same facts with a regex over pipeline-cron.log. The text parse stays:
-    it covers runs older than errors.jsonl, and it computes things the records
-    do not carry (phase durations, overlapping runs, zero-extraction streaks).
-
-    Each returned agency carries its fixture paths, which is what makes a
-    failure replayable instead of merely counted.
-    """
-    out = {"run_id": None, "agencies": {}, "fixtures": [], "total": 0,
-           "quarantined": [], "requests": {}}
-    records = []
-    try:
-        with open(ERRORS_LOG) as fh:
-            for line in fh:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    records.append(json.loads(line))
-                except ValueError:
-                    continue  # a half-written line is not a reason to fail
-    except OSError:
-        return out
-    if not records:
-        return out
-
-    run = records[-1].get("run_id")
-    out["run_id"] = run
-    for rec in records:
-        if rec.get("run_id") != run:
+def find_session_limit_files(log_lines):
+    """Source files the extraction log was on when it hit the session limit."""
+    hits = []
+    for i, line in enumerate(log_lines):
+        if "session limit" not in line.lower():
             continue
-        slug = rec.get("agency") or "(pipeline)"
-        # One eTRAKiT request that failed (an `item` record from
-        # scrapers/etrakit.py). The scraper itself decides whether those add
-        # up to a loss and exits nonzero if so, which arrives here as a
-        # separate phase-failure record. Counted apart so a single timeout
-        # does not read as "<agency> failed".
-        if rec.get("item") and str(rec.get("phase", "")).startswith("etrakit "):
-            out["requests"].setdefault(slug, []).append(rec)
-            continue
-        out["agencies"].setdefault(slug, []).append(rec)
-        out["total"] += 1
-        if rec.get("fixture"):
-            out["fixtures"].append(rec["fixture"])
-
-    # preflight-health.json already owns consecutive_failures and quarantine.
-    # Join against it rather than counting failures a second way here.
-    try:
-        health = json.loads(PREFLIGHT_HEALTH.read_text())
-    except (OSError, json.JSONDecodeError):
-        health = {}
-    out["quarantined"] = sorted(
-        slug for slug in out["agencies"]
-        if (health.get(slug) or {}).get("quarantined")
-    )
-    return out
+        for j in range(max(0, i - 8), i):
+            m = re.search(r'\] (.+\.txt)', log_lines[j])
+            if m:
+                hits.append(m.group(1))
+                break
+    return hits
 
 
-def get_pipeline_errors(log_lines, now=None):
-    """Parse pipeline cron log for phase-level errors.
+def get_extraction_streak(log_lines, now=None):
+    """Zero-extraction streak and last productive run, from pipeline-cron.log.
 
     zero_extraction_runs counts CONSECUTIVE "No new extractions" lines at the
     end of the log, within RUN_WINDOW_DAYS of `now`. A productive run resets
     the count: runs that produce nothing because the queue is already drained
     are normal, and scattered zeros among productive runs are not a stall.
-    Only an unbroken streak of them is.
+    Only an unbroken streak of them is. A stall raises nothing, so no other
+    path reports it.
     """
     now = now or datetime.now()
     window_start = now - timedelta(days=RUN_WINDOW_DAYS)
-    errors = {
-        "terminated_phases": [],
-        "failed_phases": [],
-        "zero_extraction_runs": 0,
-        "last_productive_run": None,
-        "timed_out_phases": [],
-        "command_not_found": [],
-        "overlapping_runs": [],
-        "phase_durations": [],
-    }
-
+    out = {"zero_extraction_runs": 0, "last_productive_run": None}
     current_date = None
-    last_start = None
-    last_complete = None
-    phase_start = None
-    phase_label = None
-
     for line in log_lines:
         line = line.strip()
-
-        ts_m = re.match(r'\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\]', line)
+        ts_m = re.match(r'\[(\d{4}-\d{2}-\d{2}) \d{2}:\d{2}:\d{2}\]', line)
         ts = None
         if ts_m:
+            current_date = ts_m.group(1)
             try:
-                ts = datetime.strptime(ts_m.group(1), '%Y-%m-%d %H:%M:%S')
+                ts = datetime.strptime(line[1:20], '%Y-%m-%d %H:%M:%S')
             except ValueError:
                 pass
-
-        date_m = re.match(r'\[(\d{4}-\d{2}-\d{2})', line)
-        if date_m:
-            current_date = date_m.group(1)
-
-        if "Starting civic pipeline" in line and ts:
-            if last_start and not last_complete:
-                errors["overlapping_runs"].append(
-                    f"Run started {ts_m.group(1)} while previous run (started {last_start.strftime('%Y-%m-%d %H:%M')}) never completed"
-                )
-            last_start = ts
-            last_complete = None
-
-        if "Pipeline complete" in line and ts:
-            last_complete = ts
-
-        if "timed out" in line:
-            errors["timed_out_phases"].append(line)
-
-        if "command not found" in line:
-            errors["command_not_found"].append(line)
-
-        if "Terminated" in line:
-            errors["terminated_phases"].append(current_date or "unknown")
-
-        if "failed" in line.lower() and "continuing" in line.lower():
-            errors["failed_phases"].append(line)
-
         if "No new extractions" in line and ts and ts >= window_start:
-            errors["zero_extraction_runs"] += 1
-
+            out["zero_extraction_runs"] += 1
         # civic-pipeline logs "Extractions: X hot + Y cold = Z total."; the old
         # "New extractions: N" form is kept for older log lines.
         ext_m = re.search(r'Extractions: (\d+) hot \+ (\d+) cold = (\d+) total', line)
         if (ext_m and int(ext_m.group(3)) > 0) or re.search(r'New extractions: \d+', line):
-            errors["last_productive_run"] = current_date
-            errors["zero_extraction_runs"] = 0  # streak broken
-
-        # Track phase durations
-        fetch_start_m = re.search(r'Fetching (.+?)\.\.\.', line)
-        if fetch_start_m and ts:
-            if phase_start and phase_label:
-                duration = (ts - phase_start).total_seconds()
-                errors["phase_durations"].append((phase_label, duration, phase_start.strftime('%Y-%m-%d')))
-            phase_label = fetch_start_m.group(1)
-            phase_start = ts
-
-        fetch_done_m = re.search(r'(.+?) fetch done', line) or re.search(r'(.+?) done', line)
-        if fetch_done_m and ts and phase_start:
-            duration = (ts - phase_start).total_seconds()
-            errors["phase_durations"].append((phase_label or fetch_done_m.group(1), duration, phase_start.strftime('%Y-%m-%d')))
-            phase_start = None
-            phase_label = None
-
-    return errors
+            out["last_productive_run"] = current_date
+            out["zero_extraction_runs"] = 0  # streak broken
+    return out
 
 
 def find_blocking_files():
@@ -382,19 +203,6 @@ def _load_doc_dates(slug):
         return {}
     return {k: (v or {}).get("meeting_date", "") for k, v in data.get("documents", {}).items()}
 
-
-def count_remaining():
-    """Count files the extractor would actually pick up.
-
-    Mirrors extract_structured eligibility: skips .skip/.split markers,
-    tally_only agencies, and forward_only docs dated before enabled_date
-    (or undated, which the hot queue never takes), docs with a valid .skip
-    marker (extract_structured.has_skip_marker when importable), and docs the
-    rule-based triage (transforms.triage.predict_relevance, the same call
-    extract_structured makes) would skip.
-    """
-    remaining, _ = _count_remaining()
-    return remaining
 
 
 def _count_remaining():
@@ -502,8 +310,8 @@ def _advertises_document(m):
     `folder_url` and `escribe_meeting_url` deliberately do not count here.
 
     Cost: a scraper that breaks by dropping document URLs from rows it still
-    parses becomes invisible to this check. `find_empty_listings` and the
-    document-age rule in `find_stale_agencies` are what cover that shape.
+    parses becomes invisible to this check. The document-age rule in
+    `find_stale_agencies` is what covers that shape.
     """
     if m.get("pdf_url") or m.get("agenda_url") or m.get("minutes_url"):
         return True
@@ -624,24 +432,9 @@ def find_stale_agencies(max_age_days=30):
     return stale
 
 
-def _latest_run_lines(lines):
-    """Slice of pipeline log lines from the last 'Starting civic pipeline' on."""
-    start = 0
-    for i, line in enumerate(lines):
-        if "Starting civic pipeline" in line:
-            start = i
-    return lines[start:]
-
-
-def find_phase_errors(lines):
-    """`[local] ERROR:` lines (civic-pipeline phase failures) in the latest run."""
-    return [l.strip() for l in _latest_run_lines(lines)
-            if re.search(r'\] \[[^\]]+\] ERROR:', l)]
-
-
 def find_cf_bypass_failures():
     """`cf_bypass: FAIL` lines from the latest eScribe-agency watch.log runs and the
-    latest escribe-sweep run (they are not written to pipeline-cron.log)."""
+    latest escribe-sweep run. They are printed, not raised, so nothing else reports them."""
     hits = []
     for slug, cfg in load_agencies().items():
         if cfg.get("platform") not in ("escribe", "solana_drupal"):
@@ -657,112 +450,6 @@ def find_cf_bypass_failures():
     start = dones[-2] + 1 if len(dones) >= 2 else 0
     hits += [l.strip() for l in sweep[start:] if "cf_bypass: FAIL" in l]
     return hits
-
-
-def find_empty_listings():
-    """Agencies whose latest watch.log run reports `listing parsed 0 meetings`."""
-    hits = []
-    for slug, cfg in load_agencies().items():
-        lines = read_tail(agency_data_dir(slug) / "watch.log", 200)
-        start = 0
-        for i, l in enumerate(lines):
-            if l.startswith(("Fetching ", "Resuming from", "Scanning ")):
-                start = i
-        if any("listing parsed 0 meetings" in l for l in lines[start:]):
-            hits.append(cfg.get("name", slug))
-    return hits
-
-
-def build_autofix_prompt(findings, extraction_log_lines, pipeline_log_lines):
-    """Build a prompt for claude -p to diagnose and fix pipeline issues."""
-    # Gather recent error context — broad keyword set to capture operational issues
-    error_keywords = [
-        "Error", "FAILED", "Traceback", "not found", "Module",
-        "session limit", "rate limit", "exit code", "timed out",
-        "retrying", "Circuit breaker", "JSON parse error",
-        "Stopping", "WARNING", "broken",
-    ]
-    error_context = []
-    for line in extraction_log_lines[-100:]:
-        line = line.strip()
-        if any(kw.lower() in line.lower() for kw in error_keywords):
-            error_context.append(line)
-
-    for line in pipeline_log_lines[-50:]:
-        line = line.strip()
-        if any(kw.lower() in line.lower() for kw in error_keywords):
-            error_context.append(line)
-
-    # Identify files likely involved
-    involved_files = set()
-    for line in error_context:
-        match = re.search(r'File "([^"]+)"', line)
-        if match:
-            involved_files.add(match.group(1))
-        for script in ["extract-backlog", "civic-pipeline",
-                       "extract_structured.py", "meeting_merge.py", "monthly_rollup.py"]:
-            if script in line:
-                if "/" not in script:
-                    involved_files.add(str(REPO_ROOT / "transforms" / script) if ".py" in script else str(REPO_ROOT / script))
-                else:
-                    involved_files.add(script)
-
-    # Always include extract_structured.py for extraction-related findings
-    extraction_keywords = ["extract", "JSON parse", "session limit", "throughput", "chunking"]
-    if any(kw.lower() in f.lower() for f in findings for kw in extraction_keywords):
-        involved_files.add(str(REPO_ROOT / "transforms" / "extract_structured.py"))
-
-    # Read involved files for context — focus on the functions that matter
-    file_contents = {}
-    for fpath in list(involved_files)[:5]:
-        try:
-            content = Path(fpath).read_text()
-            if len(content) > 8000:
-                content = content[:8000] + "\n... (truncated)"
-            file_contents[fpath] = content
-        except Exception:
-            pass
-
-    prompt_parts = [
-        "You are a pipeline maintenance agent. The civic monitoring pipeline had issues on its last run.",
-        "Your job: diagnose the root cause and fix it by editing the relevant files.",
-        "",
-        "## Findings (unresolved)",
-        "",
-    ]
-    for f in findings:
-        prompt_parts.append(f"- {f}")
-
-    prompt_parts.append("")
-    prompt_parts.append("## Error log context (recent)")
-    prompt_parts.append("")
-    for line in error_context[-50:]:
-        prompt_parts.append(f"  {line}")
-
-    if file_contents:
-        prompt_parts.append("")
-        prompt_parts.append("## Involved files")
-        for fpath, content in file_contents.items():
-            prompt_parts.append(f"\n### {fpath}")
-            prompt_parts.append(f"```\n{content}\n```")
-
-    prompt_parts.append("")
-    prompt_parts.append("## Instructions")
-    prompt_parts.append("")
-    prompt_parts.append("1. Diagnose the root cause of each finding.")
-    prompt_parts.append("2. Fix the issue by editing the relevant file(s).")
-    prompt_parts.append("3. Common root causes to check:")
-    prompt_parts.append("   - Session/rate limit messages in stdout not being detected (only stderr checked)")
-    prompt_parts.append("   - Oversized documents burning entire session budgets via too many chunks")
-    prompt_parts.append("   - JSON output not being parsed correctly (missing --json-schema flag, broken fence stripping)")
-    prompt_parts.append("   - Retry loops that never terminate on persistent errors")
-    prompt_parts.append("   - Files that repeatedly fail but never get skip-markered")
-    prompt_parts.append("4. If you cannot fix it (e.g., needs human auth, external service down), explain what's wrong and what the human should do.")
-    prompt_parts.append(f"5. Working directory: {REPO_ROOT}")
-    prompt_parts.append("6. Do not run the full pipeline — just fix the code/config issue.")
-    prompt_parts.append("7. Test your fix with a minimal command if possible.")
-
-    return "\n".join(prompt_parts)
 
 
 _CLOSED_RE = re.compile(r"closed", re.I)
@@ -923,36 +610,23 @@ def diagnose(dry_run=False):
     print(f"[doctor] Pipeline diagnosis — {now.strftime('%Y-%m-%d %H:%M')}")
     print()
 
-    # 1. Check extraction log errors
+    # 1. Extraction log (session-limit burners) and run streak (whole time window)
     ext_lines = read_tail(EXTRACTION_LOG, 1000)
-    ext_errors = get_extraction_errors(ext_lines)
+    pipe_errors = get_extraction_streak(read_tail(PIPELINE_LOG, 50000), now)
 
-    # 2. Check pipeline log
-    pipe_lines = read_tail(PIPELINE_LOG, 200)
-    pipe_errors = get_pipeline_errors(pipe_lines, now)
-    # Run counting needs the whole time window, not the last 200 lines.
-    all_pipe_lines = read_tail(PIPELINE_LOG, 50000)
-    run_stats = get_pipeline_errors(all_pipe_lines, now)
-    pipe_errors["zero_extraction_runs"] = run_stats["zero_extraction_runs"]
-    pipe_errors["last_productive_run"] = run_stats["last_productive_run"]
-
-    # 2b. Structured failure records. Authoritative for "what failed" when
-    # present; the text parse above still owns timing and run shape.
-    struct_failures = get_structured_failures()
-
-    # 3. Find blocking files
+    # 2. Find blocking files
     blockers = find_blocking_files()
 
-    # 4. Find oversized files
+    # 3. Find oversized files
     oversized = find_oversized_files()
 
-    # 5. Count remaining
+    # 4. Count remaining
     remaining, triage_skipped = _count_remaining()
 
-    # 6. Check auth
+    # 5. Check auth
     auth_status = check_auth_health()
 
-    # 7. Load extraction failure state
+    # 6. Load extraction failure state
     failure_state_path = STRUCTURED_DIR / "extraction-failures.json"
     failure_state = {}
     if failure_state_path.exists():
@@ -973,13 +647,6 @@ def diagnose(dry_run=False):
         "blocking_files": len(blockers),
         "oversized_files": len(oversized),
         "failing_extractions": len(failing_files),
-        "timed_out_phases": len(pipe_errors["timed_out_phases"]),
-        "overlapping_runs": len(pipe_errors["overlapping_runs"]),
-        "command_not_found": len(pipe_errors["command_not_found"]),
-        "structured_run_id": struct_failures["run_id"],
-        "structured_failures": struct_failures["total"],
-        "failed_agencies": len(struct_failures["agencies"]),
-        "failure_fixtures": len(struct_failures["fixtures"]),
     }
 
     if triage_skipped:
@@ -991,32 +658,11 @@ def diagnose(dry_run=False):
     print(f"  Failing extractions: {len(failing_files)}")
     print(f"  Last productive run: {pipe_errors['last_productive_run'] or 'unknown'}")
     print(f"  Zero-extraction runs: {pipe_errors['zero_extraction_runs']} in a row")
-    if struct_failures["run_id"]:
-        print(f"  Last run id:         {struct_failures['run_id']}")
-        print(f"  Failed agencies:     {len(struct_failures['agencies'])} "
-              f"({struct_failures['total']} records, "
-              f"{len(struct_failures['fixtures'])} replayable)")
     print()
 
-    # ─── Finding: agencies that failed in the last run ───
-
-    for slug, recs in sorted(struct_failures["agencies"].items()):
-        phases = sorted({r.get("phase", "?") for r in recs})
-        quarantined = " [quarantined]" if slug in struct_failures["quarantined"] else ""
-        finding = (f"{slug} failed {len(recs)}x in run "
-                   f"{struct_failures['run_id']}: {', '.join(phases)}{quarantined}")
-        diagnosis["findings"].append(finding)
-        print(f"  FINDING: {finding}")
-        for rec in recs:
-            if rec.get("fixture"):
-                print(f"    replay: {rec['fixture']}")
-
-    # Informational only: etrakit.py turns these into a phase failure itself
-    # when an item keeps failing, and that is the finding that alerts.
-    for slug, recs in sorted(struct_failures["requests"].items()):
-        items = sorted({r["item"] for r in recs})
-        print(f"  eTRAKiT request errors ({slug}): {len(recs)} across "
-              f"{len(items)} item(s), retried next run: {', '.join(items[:5])}")
+    # Failed agencies, phase errors, timeouts and crashes are not repeated here:
+    # log_failure, log_phase_error and the SDK excepthook already sent each one to
+    # GlitchTip, where the factory triages them.
 
     # ─── Finding: Blocking files ───
 
@@ -1048,18 +694,6 @@ def diagnose(dry_run=False):
                 fix = f"Skipped '{fname}' — blocked extraction {count} times"
                 diagnosis["fixes_applied"].append(fix)
                 print(f"  FIX: {fix}")
-
-    # ─── Finding: JSON parse error rate ───
-
-    json_parse_count = len(ext_errors["json_parse"])
-    if json_parse_count > 5:
-        finding = f"JSON parse errors: {json_parse_count} in recent extraction log — check --json-schema support"
-        diagnosis["findings"].append(finding)
-        print(f"  FINDING: {finding}")
-        diagnosis["recommendations"].append(
-            "High JSON parse error rate suggests --json-schema flag may not be working. "
-            "Run: claude -p --json-schema '{\"type\":\"object\"}' <<< 'test' to verify."
-        )
 
     # ─── Finding: Oversized files ───
 
@@ -1129,9 +763,10 @@ def diagnose(dry_run=False):
 
     # ─── Finding: Session limit wasted run ───
 
-    if ext_errors["session_limit_hits"]:
+    session_hits = find_session_limit_files(ext_lines)
+    if session_hits:
         from collections import Counter
-        hit_counts = Counter(ext_errors["session_limit_hits"])
+        hit_counts = Counter(session_hits)
         for fname, count in hit_counts.most_common():
             finding = f"Session limit hit {count} time(s) on '{fname}' — wasted cold extraction window"
             diagnosis["findings"].append(finding)
@@ -1167,7 +802,7 @@ def diagnose(dry_run=False):
         diagnosis["findings"].append(finding)
         diagnosis["recommendations"].append("Run `claude /login` to re-authenticate")
         print(f"  FINDING: {finding}")
-        print(f"  RECOMMEND: Run `claude /login` to re-authenticate")
+        print("  RECOMMEND: Run `claude /login` to re-authenticate")
 
     elif auth_status == "rate_limited":
         finding = "claude -p is rate-limited — extraction will stall until reset"
@@ -1305,16 +940,8 @@ def diagnose(dry_run=False):
         if undated:
             heal_undated_rows(slug, cfg, bodies, undated, diagnosis, dry_run)
 
-    # ─── Finding: phase errors / empty listings in latest run ───
-
-    for err in find_phase_errors(all_pipe_lines):
-        finding = f"Latest pipeline run: {err[:160]}"
-        diagnosis["findings"].append(finding)
-        print(f"  FINDING: {finding}")
-    for name in find_empty_listings():
-        finding = f"{name}: latest scrape parsed 0 meetings (listing broken or site changed)"
-        diagnosis["findings"].append(finding)
-        print(f"  FINDING: {finding}")
+    # A listing that parses 0 meetings exits 3 (see CLAUDE.md), so it reaches GlitchTip
+    # through log_phase_error with the scraper's log tail.
 
     # ─── Finding: eScribe Cloudflare challenge ───
 
@@ -1328,109 +955,6 @@ def diagnose(dry_run=False):
     cf_fails = find_cf_bypass_failures()
     if cf_fails:
         finding = f"cf_bypass failed {len(cf_fails)}x in latest scrape/sweep runs; last: {cf_fails[-1][-140:]}"
-        diagnosis["findings"].append(finding)
-        print(f"  FINDING: {finding}")
-
-    # ─── Finding: NCTD/SANDAG fetch errors ───
-
-    agency_logs = []
-    for slug, config in load_agencies().items():
-        log_path = agency_data_dir(slug) / "watch.log"
-        agency_logs.append((config.get("name", slug), log_path))
-        permits_log = agency_data_dir(slug) / "permits" / "fetch.log"
-        if permits_log.exists():
-            agency_logs.append((f"{config.get('name', slug)} permits", permits_log))
-    for label, log_path in agency_logs:
-        log_lines_agency = read_tail(log_path, 100)
-        # Scope to most recent run: find last run-start boundary
-        recent_start = 0
-        for i, line in enumerate(log_lines_agency):
-            s = line.strip()
-            if (s.startswith("Done.") or s.startswith("Fetching ") or
-                    s.startswith("Resuming from") or s.startswith("Scanning ")):
-                recent_start = i
-        recent_agency_lines = log_lines_agency[recent_start:]
-        agency_errors = [l.strip() for l in recent_agency_lines if "error" in l.lower() or "failed" in l.lower() or "Traceback" in l]
-        if agency_errors:
-            finding = f"{label} fetch had {len(agency_errors)} error(s) in recent log"
-            diagnosis["findings"].append(finding)
-            print(f"  FINDING: {finding}")
-            for e in agency_errors[-3:]:
-                print(f"    {e[:120]}")
-
-    # ─── Finding: Timed-out phases ───
-
-    if pipe_errors["timed_out_phases"]:
-        for phase_line in pipe_errors["timed_out_phases"][-5:]:
-            finding = f"Phase timed out: {phase_line[:120]}"
-            diagnosis["findings"].append(finding)
-            print(f"  FINDING: {finding}")
-        diagnosis["recommendations"].append(
-            "Scraper phase exceeded 30min timeout — check if site is slow or scraper is re-fetching old data"
-        )
-
-    # ─── Finding: Command not found ───
-
-    if pipe_errors["command_not_found"]:
-        finding = f"'command not found' errors ({len(pipe_errors['command_not_found'])}x) — check civic-pipeline uses python3"
-        diagnosis["findings"].append(finding)
-        print(f"  FINDING: {finding}")
-
-    # ─── Finding: Overlapping runs ───
-
-    if pipe_errors["overlapping_runs"]:
-        for overlap in pipe_errors["overlapping_runs"][-3:]:
-            finding = f"Overlapping run: {overlap}"
-            diagnosis["findings"].append(finding)
-            print(f"  FINDING: {finding}")
-
-    # ─── Finding: Slow phases ───
-
-    PHASE_DURATION_WARN = 1200  # 20 min
-    slow_phases = [(label, dur, date) for label, dur, date in pipe_errors["phase_durations"]
-                   if dur > PHASE_DURATION_WARN]
-    if slow_phases:
-        for label, dur, date in slow_phases[-5:]:
-            finding = f"Slow phase: {label} took {dur/60:.0f}min on {date}"
-            diagnosis["findings"].append(finding)
-            print(f"  FINDING: {finding}")
-
-    # ─── Finding: Extraction script crash ───
-    # Scope to the most recent pipeline session (after last tally marker)
-    # to avoid re-flagging old tracebacks that are still in the log window.
-
-    recent_ext_start = 0
-    for i, line in enumerate(ext_lines):
-        if "=== Forward Tally" in line or "Extracting structured data:" in line:
-            recent_ext_start = i
-
-    recent_ext = ext_lines[recent_ext_start:]
-    # "Error:" alone is too broad: the extractor *prints* upstream API errors it
-    # handled gracefully ("API Error: Opus 5's safeguards flagged this message"),
-    # and every one of those was being reported as a crash — and "crashed" is an
-    # AUTOFIX_TRIGGER, so each one also spent a claude -p autofix session on a
-    # run that had exited cleanly. Match Python-level failures only.
-    HANDLED_ERROR_MARKERS = (
-        "api error:",            # upstream CLI error the extractor classified
-        "safeguards flagged",
-        "error: save_failure_state",  # logged and survived
-        "error: rebuild_combined",
-    )
-    _PY_ERROR_RE = re.compile(r"^\s*(Traceback \(most recent call last\)|[A-Za-z_][A-Za-z0-9_.]*(Error|Exception):)")
-
-    def _is_crash_line(line):
-        if any(m in line.lower() for m in HANDLED_ERROR_MARKERS):
-            return False
-        # cmd_extract's per-document except block logs "ERROR: extract <file>: <e>"
-        # and keeps going; that is a real Python-level failure worth flagging.
-        return (bool(_PY_ERROR_RE.match(line))
-                or "Traceback" in line
-                or line.startswith("ERROR: extract "))
-
-    traceback_lines = [l.strip() for l in recent_ext if _is_crash_line(l.strip())]
-    if traceback_lines:
-        last_tb = traceback_lines[-1][:150]
-        finding = f"Extraction script crashed: {last_tb}"
         diagnosis["findings"].append(finding)
         print(f"  FINDING: {finding}")
 
@@ -1525,181 +1049,6 @@ def diagnose(dry_run=False):
                 "No obvious blocker found — check structured-extraction.log manually"
             )
 
-    # ─── Finding: Terminated pipeline ───
-
-    if pipe_errors["terminated_phases"]:
-        finding = f"Pipeline was terminated/killed on: {', '.join(pipe_errors['terminated_phases'])}"
-        diagnosis["findings"].append(finding)
-        print(f"  FINDING: {finding}")
-
-    # ─── Retry failed phases ───
-
-    RETRYABLE_PHASES = {
-        "meeting merge": ("python3", "transforms/meeting_merge.py"),
-        "monthly rollup": ("python3", "transforms/monthly_rollup.py"),
-    }
-
-    if not dry_run and pipe_errors["failed_phases"]:
-        print()
-        for failed_line in pipe_errors["failed_phases"]:
-            for phase_name, cmd in RETRYABLE_PHASES.items():
-                if phase_name.replace(" ", "").lower() in failed_line.replace(" ", "").lower():
-                    print(f"  RETRY: {phase_name} (failed earlier this run)...")
-                    try:
-                        result = subprocess.run(
-                            list(cmd),
-                            capture_output=True, text=True, timeout=300,
-                            cwd=str(REPO_ROOT),
-                        )
-                        if result.returncode == 0:
-                            fix = f"Retried {phase_name} — succeeded"
-                            diagnosis["fixes_applied"].append(fix)
-                            print(f"  FIX: {fix}")
-                        else:
-                            err_tail = (result.stderr or result.stdout or "")[-200:]
-                            finding = f"Retry of {phase_name} failed again: {err_tail}"
-                            diagnosis["findings"].append(finding)
-                            print(f"  RETRY FAILED: {phase_name} — {err_tail}")
-                    except subprocess.TimeoutExpired:
-                        diagnosis["findings"].append(f"Retry of {phase_name} timed out (5min)")
-                        print(f"  RETRY TIMEOUT: {phase_name}")
-                    break
-
-    # ─── Auto-fix via claude -p ───
-
-    AUTOFIX_TRIGGERS = [
-        "crashed", "CLI not found", "command not found",
-        "ModuleNotFoundError", "ImportError", "TypeError",
-        "RETRY FAILED",
-        "Low extraction throughput",
-        "JSON parse errors",
-        "wasted cold extraction window",
-    ]
-    AUTOFIX_SKIP = ["authentication is broken", "rate-limited"]
-
-    unresolved = [f for f in diagnosis["findings"] if f not in [fix.split(" — ")[0] for fix in diagnosis["fixes_applied"]]]
-    autofix_eligible = (
-        unresolved
-        and any(trigger in f for f in unresolved for trigger in AUTOFIX_TRIGGERS)
-        and not any(skip in f for f in unresolved for skip in AUTOFIX_SKIP)
-    )
-
-    if dry_run and autofix_eligible:
-        autofix_prompt = build_autofix_prompt(unresolved, ext_lines, pipe_lines)
-        print(f"\n  AUTOFIX (dry-run): Would run claude -p with {len(unresolved)} finding(s)")
-        print(f"  Prompt ({len(autofix_prompt)} chars):")
-        for line in autofix_prompt.split("\n")[:15]:
-            print(f"    {line}")
-        print("    ...")
-
-    should_autofix = autofix_eligible and not dry_run
-
-    # Cooldown: don't retry if last run also auto-fixed the same findings
-    if should_autofix and DIAGNOSIS_LOG.exists():
-        try:
-            last_diag = None
-            with open(DIAGNOSIS_LOG) as f:
-                for line in f:
-                    line = line.strip()
-                    if line:
-                        try:
-                            last_diag = json.loads(line)
-                        except json.JSONDecodeError:
-                            pass
-            if last_diag and last_diag.get("autofix_ran"):
-                last_unresolved = set(last_diag.get("autofix_findings", []))
-                current_unresolved = set(unresolved)
-                if current_unresolved & last_unresolved:
-                    print("\n  AUTOFIX COOLDOWN: Same findings persisted after last auto-fix. Skipping.")
-                    diagnosis["recommendations"].append(
-                        "Auto-fix already attempted for these findings — needs manual investigation"
-                    )
-                    should_autofix = False
-        except Exception:
-            pass
-
-    if should_autofix:
-        autofix_prompt = build_autofix_prompt(unresolved, ext_lines, pipe_lines)
-        print(f"\n  AUTOFIX: Running claude -p to diagnose and fix ({len(unresolved)} unresolved finding(s))...")
-
-        autofix_log = DATA_DIR / "doctor-autofix.log"
-        start_time = time.time()
-        try:
-            result = subprocess.run(
-                ["claude", "-p"],
-                input=autofix_prompt,
-                capture_output=True, text=True,
-                timeout=900,
-                cwd=str(REPO_ROOT),
-            )
-            elapsed = time.time() - start_time
-            response = result.stdout or result.stderr or "(no output)"
-
-            with open(autofix_log, "a") as f:
-                f.write(f"\n{'='*60}\n")
-                f.write(f"[{now.isoformat()}] Auto-fix attempt ({elapsed:.0f}s)\n")
-                f.write(f"Findings: {json.dumps(unresolved)}\n")
-                f.write(f"Exit code: {result.returncode}\n")
-                f.write(f"Response:\n{response}\n")
-
-            if result.returncode == 0:
-                fix = f"Auto-fix ran successfully ({elapsed:.0f}s)"
-                diagnosis["fixes_applied"].append(fix)
-                print(f"  AUTOFIX DONE: {fix}")
-            else:
-                print(f"  AUTOFIX FAILED (exit {result.returncode}, {elapsed:.0f}s)")
-                diagnosis["findings"].append(f"Auto-fix failed (exit {result.returncode})")
-
-            diagnosis["autofix_ran"] = True
-            diagnosis["autofix_findings"] = unresolved
-            diagnosis["autofix_duration_s"] = round(elapsed)
-
-        except subprocess.TimeoutExpired:
-            elapsed = time.time() - start_time
-            print(f"  AUTOFIX TIMEOUT ({elapsed:.0f}s)")
-            diagnosis["findings"].append("Auto-fix timed out (15min)")
-            diagnosis["autofix_ran"] = True
-            diagnosis["autofix_findings"] = unresolved
-            diagnosis["autofix_duration_s"] = round(elapsed)
-        except FileNotFoundError:
-            print("  AUTOFIX SKIPPED: claude CLI not in PATH")
-            diagnosis["recommendations"].append("claude CLI not available for auto-fix")
-
-    # ─── Self-evaluation: check if previous fixes worked ───
-
-    if DIAGNOSIS_LOG.exists():
-        prev_diagnoses = []
-        with open(DIAGNOSIS_LOG) as f:
-            for line in f:
-                line = line.strip()
-                if line:
-                    try:
-                        prev_diagnoses.append(json.loads(line))
-                    except json.JSONDecodeError:
-                        continue
-
-        if prev_diagnoses:
-            last = prev_diagnoses[-1]
-            last_fixes = last.get("fixes_applied", [])
-            last_remaining = last.get("stats", {}).get("remaining_files", 0)
-            current_remaining = len(remaining)
-
-            if last_fixes:
-                delta = last_remaining - current_remaining
-                if delta > 0:
-                    eval_msg = f"Previous fixes worked: {delta} files processed since last diagnosis"
-                    diagnosis["self_eval"] = eval_msg
-                    print(f"\n  SELF-EVAL: {eval_msg}")
-                elif delta == 0 and last_remaining > 0:
-                    eval_msg = "Previous fixes had no effect — still stuck at same count"
-                    diagnosis["self_eval"] = eval_msg
-                    print(f"\n  SELF-EVAL: {eval_msg}")
-
-                    # Escalate: if we applied fixes and nothing changed, flag for manual review
-                    diagnosis["recommendations"].append(
-                        "Previous automatic fixes did not help — needs manual investigation"
-                    )
-
     # ─── Summary ───
 
     print()
@@ -1730,99 +1079,67 @@ def diagnose(dry_run=False):
 
     # ─── Deliver ───
     # Last, and after the persist, so a diagnosis is recorded even if delivery fails.
-    deliver_alert(diagnosis, dry_run=dry_run)
+    report_findings(diagnosis, dry_run=dry_run)
     return diagnosis
 
 
-ALERT_NAME = "civic-pipeline"
-# Cron runs with PATH=/usr/bin:/bin, so ~/.local/bin is not on it and a bare name would
-# silently not be found. Look for the symlink and the real file by absolute path.
-_JOB_ALERT_PATHS = (
-    Path.home() / ".local/bin/job-alert",
-    Path.home() / "vault/claude-brain/tools/job-alert",
-)
+def finding_fingerprint(text):
+    """One GlitchTip issue per finding shape, whatever its dates and counts.
+
+    "Solana Beach: no dated meeting document since 2026-10-03" must stay one issue
+    as the date moves, or the factory triages the same quiet agency every night.
+    """
+    return ["doctor", re.sub(r"\d+", "N", text)[:200]]
 
 
-def _job_alert() -> str | None:
-    from shutil import which
+def report_findings(diagnosis, dry_run=False):
+    """Send the findings worth a person to GlitchTip, where the factory triages them.
 
-    found = which("job-alert")
-    if found:
-        return found
-    for candidate in _JOB_ALERT_PATHS:
-        if candidate.is_file():
-            return str(candidate)
-    return None
+    Until 2026-12-02 these went to `job-alert`, a file injected into the next Claude
+    session, beside a GlitchTip queue that already held every failure that raises. Two
+    places for one fact. Only `alert_triage.ALERTABLE` findings (loss, unknown) are
+    sent: alerting on every finding would fire on almost every run.
 
-
-def deliver_alert(diagnosis, dry_run=False):
-    """Put the findings worth a person's attention where a person will see them.
-
-    Until this existed the doctor's whole output went to `pipeline-doctor.jsonl` and
-    `pipeline-cron.log`, and nothing read either. On 2026-11-22 it correctly diagnosed a
-    stale North County Transit District scraper and the only reason anybody knew is that
-    the file was opened by hand. A diagnosis nobody reads is a diagnosis that did not
-    happen.
-
-    `job-alert` writes `~/.claude/state/civic-pipeline-alert.md`, which `claude-state-hook`
-    injects at the start of every Claude Code session on this machine. So the alert is not
-    delivered and does not push; it waits in the one place that is opened many times a day.
-
-    Only `alert_triage.ALERTABLE` findings raise. Alerting on "the doctor found something"
-    would fire on 96% of the 260 recorded runs, which is how an alert gets ignored. A clean
-    run clears the file, so its presence always means the current state and never a stale
-    event.
-
-    Never raises. Failing to deliver an alert must not fail the diagnosis that produced it.
+    Returns the number sent, or None when nothing could be sent. Never raises: failing
+    to report must not fail the diagnosis that produced it.
     """
     if dry_run:
-        print("  Dry run: alert not raised or cleared.")
+        print("  Dry run: nothing sent to GlitchTip.")
         return None
     if alert_triage is None:
-        print("  WARN: scripts/alert_triage.py not importable; no alert delivered")
+        print("  WARN: scripts/alert_triage.py not importable; nothing sent")
         return None
-
-    tool = _job_alert()
-    if not tool:
-        print("  WARN: job-alert not found; findings stay in pipeline-doctor.jsonl only")
-        return None
-
     try:
         urgent = alert_triage.alertable(diagnosis)
     except Exception as exc:  # a triage bug must not cost the diagnosis
-        print(f"  WARN: triage failed ({exc}); no alert delivered")
+        print(f"  WARN: triage failed ({exc}); nothing sent")
         return None
-
+    if not urgent:
+        return 0
+    if not civic_utils.ERROR_TRACKING:
+        print(f"  WARN: SENTRY_DSN not set; {len(urgent)} finding(s) stay in {DIAGNOSIS_LOG.name}")
+        return None
     try:
-        if not urgent:
-            subprocess.run([tool, "ok", ALERT_NAME], capture_output=True, text=True,
-                           timeout=30)
-            return False
+        import sentry_sdk
 
-        lines = []
         for item in urgent:
-            lines.append(f"- {item}")
-            lines.append(f"  _{alert_triage.why(item)}_")
-        lines.append("")
-        lines.append(
-            f"Full diagnosis: `{DIAGNOSIS_LOG}` (last line). Run log: `{PIPELINE_LOG}`."
-        )
-        lines.append(
-            "Re-diagnose without changing anything: "
-            "`cd ~/repos/yimby.watchdog && python3 pipeline_doctor.py --dry-run`."
-        )
-        title = (
-            f"civic-pipeline: {len(urgent)} finding(s) that mean content is being missed"
-            if len(urgent) > 1
-            else "civic-pipeline: content is being missed"
-        )
-        subprocess.run([tool, "fail", ALERT_NAME, "--title", title, "--body", "-"],
-                       input="\n".join(lines), capture_output=True, text=True, timeout=30)
-        print(f"  ALERT raised: {len(urgent)} finding(s) via job-alert {ALERT_NAME}")
-        return True
+            with sentry_sdk.new_scope() as scope:
+                scope.fingerprint = finding_fingerprint(item)
+                scope.set_tag("phase", "doctor")
+                scope.set_tag("severity", alert_triage.severity(item))
+                scope.set_tag("run_id", civic_utils.run_id())
+                scope.set_context("failure", {
+                    "finding": item[:500],
+                    "why": alert_triage.why(item)[:500],
+                    "rediagnose": "python3 pipeline_doctor.py --dry-run",
+                })
+                sentry_sdk.capture_message(f"doctor: {item[:200]}", level="error")
+        sentry_sdk.flush(timeout=5)
     except Exception as exc:
-        print(f"  WARN: could not deliver alert ({exc})")
+        print(f"  WARN: could not send findings ({exc})")
         return None
+    print(f"  Queued {len(urgent)} finding(s) for GlitchTip")
+    return len(urgent)
 
 
 def show_history():

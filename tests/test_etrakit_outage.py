@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """The eTRAKiT outage of 2026-11-24: a wrong-name certificate, and a scraper that called it done.
 
-The phase-failure lines civic-pipeline writes for each eTRAKiT phase must classify as
-`loss`, so the next outage alerts. Host choice and the certificate-name check that
+An eTRAKiT phase that stops short exits nonzero, so `log_phase_error` sends it to GlitchTip
+and the next outage is filed there. Host choice and the certificate-name check that
 replaced the 2026-11-27 fingerprint pin are in test_etrakit_hosts.py.
 
     python3 -m unittest discover -s tests -v
@@ -16,32 +16,7 @@ from pathlib import Path
 from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
 sys.path.insert(0, str(REPO_ROOT))
-
-import alert_triage  # noqa: E402
-
-# The exact descriptions civic-pipeline passes to log_phase_error for eTRAKiT phases.
-PHASE_FAILURES = [
-    "City of Oceanside permits (2026) failed (rc=1)",
-    "City of Oceanside projects (2025) failed (rc=1)",
-    "City of Oceanside permit enrichment failed (rc=1)",
-    "City of Oceanside status refresh failed (rc=1)",
-    "City of Oceanside permits (2026) timed out",
-]
-
-
-class TestTriage(unittest.TestCase):
-    def test_etrakit_phase_failures_are_loss(self):
-        for desc in PHASE_FAILURES:
-            finding = f"Latest pipeline run: [2026-11-28 01:07:10] [local] ERROR: {desc}"
-            self.assertEqual(alert_triage.severity(finding), "loss", desc)
-
-    def test_the_old_noise_finding_stays_degraded(self):
-        # The per-request error count is still noise; the loud signal is the exit code.
-        self.assertEqual(alert_triage.severity(
-            "City of Oceanside permits fetch had 4 error(s) in recent log"), "degraded")
-
 
 try:
     import requests  # noqa: F401
@@ -145,49 +120,6 @@ class TestMissOrError(unittest.TestCase):
     def test_the_marker_on_a_200_is_not_a_miss(self):
         with self.assertRaises(etrakit.PermitPageError):
             self._fetch(200, "<p>Search_Permit.PermitDetails</p>")
-
-
-class TestDoctorSeparatesRequestErrors(unittest.TestCase):
-    """Per-request eTRAKiT records must not read as an agency failure."""
-
-    def test_request_records_are_counted_apart(self):
-        import json
-        import tempfile
-        import pipeline_doctor
-        recs = [
-            {"ts": "2026-11-28T01:05:00", "run_id": "r1", "agency": "oceanside",
-             "phase": "etrakit enrich", "item": "BLDG26-0302", "error": "ReadTimeout"},
-            {"ts": "2026-11-28T01:06:00", "run_id": "r1", "agency": "oceanside",
-             "phase": "City of Oceanside permit enrichment", "rc": 1},
-            {"ts": "2026-11-28T01:07:00", "run_id": "r1", "agency": "del_mar",
-             "phase": "download", "msg": "non-PDF response"},
-        ]
-        with tempfile.TemporaryDirectory() as tmp:
-            log = Path(tmp) / "errors.jsonl"
-            log.write_text("".join(json.dumps(r) + "\n" for r in recs))
-            with mock.patch.object(pipeline_doctor, "ERRORS_LOG", log), \
-                    mock.patch.object(pipeline_doctor, "PREFLIGHT_HEALTH", Path(tmp) / "none"):
-                out = pipeline_doctor.get_structured_failures()
-        # The phase failure still counts against the agency; the request does not.
-        self.assertEqual([r["phase"] for r in out["agencies"]["oceanside"]],
-                         ["City of Oceanside permit enrichment"])
-        self.assertEqual(out["agencies"]["del_mar"][0]["phase"], "download")
-        self.assertEqual([r["item"] for r in out["requests"]["oceanside"]], ["BLDG26-0302"])
-        self.assertEqual(out["total"], 2)
-
-    def test_a_run_with_only_request_errors_has_no_failed_agency(self):
-        import json
-        import tempfile
-        import pipeline_doctor
-        rec = {"ts": "2026-11-28T01:05:00", "run_id": "r1", "agency": "oceanside",
-               "phase": "etrakit permits", "item": "BLDG26-1849", "error": "ReadTimeout"}
-        with tempfile.TemporaryDirectory() as tmp:
-            log = Path(tmp) / "errors.jsonl"
-            log.write_text(json.dumps(rec) + "\n")
-            with mock.patch.object(pipeline_doctor, "ERRORS_LOG", log), \
-                    mock.patch.object(pipeline_doctor, "PREFLIGHT_HEALTH", Path(tmp) / "none"):
-                out = pipeline_doctor.get_structured_failures()
-        self.assertEqual(out["agencies"], {})
 
 
 if __name__ == "__main__":

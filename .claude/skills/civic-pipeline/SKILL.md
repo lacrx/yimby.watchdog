@@ -153,14 +153,13 @@ Raw sources and structured data sync to S3 each run. PDFs are archived there —
 
 ## Pipeline Doctor
 
-`pipeline_doctor.py` runs after extraction each night. It:
-- Parses extraction + pipeline logs for errors
-- Identifies files that repeatedly block extraction (chunked auth failures)
-- Skips oversized non-meeting files automatically
-- Checks `claude -p` auth health (with API key stripped)
-- Detects permit fetch errors (eTRAKiT connection failures)
-- Detects regional scraper errors (Legistar 404s, Granicus timeouts)
-- Tracks its own fixes and evaluates if they worked on the next run
+`pipeline_doctor.py` runs after extraction each night. Failures that raise already reach
+GlitchTip, so the doctor covers what does not raise. It:
+- Flags agencies gone quiet, permits that stopped, and meetings with no documents
+- Flags a zero-extraction streak, low throughput and a lapsed `claude -p` sign-in
+- Skip-marks blocking and oversized non-meeting files, splits oversized meeting docs,
+  and backfills missing dates
+- Sends `loss` and `unknown` findings to GlitchTip, where the factory triages them
 - Logs diagnosis history to `data/pipeline-doctor.jsonl`
 
 ```bash

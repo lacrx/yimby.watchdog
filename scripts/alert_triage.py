@@ -14,12 +14,12 @@ The findings are not equally urgent, and the useful split is not by count but by
 consequence:
 
 * **loss** — meeting content is being missed and nothing else says so. A scraper
-  that has stopped returning dated documents, a run that never finished, a
-  crashed extractor, an agency whose past meetings have no documents at all.
+  that has stopped returning dated documents, extraction that stalled or lost its
+  sign-in, an agency whose past meetings have no documents at all.
   This is the class the expired frontend token belonged to: silent, cheap to
   miss, expensive to miss for three weeks.
-* **degraded** — it works and it works worse. A slow phase, a handful of fetch
-  errors in the log, a rate limit that resets by itself. Visible in the log and
+* **degraded** — it works and it works worse. A stale rollup, a Cloudflare
+  pause, a rate limit that resets by itself. Visible in the log and
   in the doctor's own output; interrupting somebody for it buys nothing.
 * **backlog** — a queue of known data-quality work: records with no date, docs
   too big to extract, a file that has failed extraction several times. These
@@ -34,10 +34,13 @@ the fix is to add a pattern with a reason.
 
 The patterns match the doctor's own strings, which makes this coupled to its
 wording. That is deliberate and it is the cheaper half of the trade: labelling
-severity at each of the 46 `findings.append` sites would change the shape of
-`pipeline-doctor.jsonl`, which `show_history` and `build_autofix_prompt` both
-read, and could not be checked against five months of recorded history. This can
-be, and is: see `tests/test_alert_triage.py`.
+severity at each `findings.append` site would change the shape of
+`pipeline-doctor.jsonl`, which `show_history` reads, and could not be checked
+against recorded history. This can be, and is: see `tests/test_alert_triage.py`.
+
+Failures that raise or exit nonzero (a failed fetch, a crash, a timed-out or
+killed run) are not classified here. Since 2026-12-02 the doctor no longer
+reports them, because they already reach GlitchTip on their own.
 """
 
 from __future__ import annotations
@@ -65,26 +68,9 @@ _RULES: list[tuple[str, re.Pattern, str]] = [
     ),
     (
         "loss",
-        re.compile(r"silent >\d+d|latest scrape parsed 0 meetings", re.I),
+        re.compile(r"silent >\d+d", re.I),
         "An agency that meets on a cadence has gone quiet past it, or its "
         "listing parsed nothing at all. Both mean the scraper, not the city.",
-    ),
-    (
-        "loss",
-        re.compile(r"^Latest pipeline run:.*\bERROR\b.*fetch failed", re.I),
-        "A named agency's fetch failed in the most recent run, so that "
-        "agency contributed nothing to it.",
-    ),
-    (
-        "loss",
-        re.compile(
-            r"^Latest pipeline run:.*\bERROR\b.*\b(permits|projects|permit enrichment"
-            r"|status refresh)\b.*\b(failed|timed out)\b",
-            re.I,
-        ),
-        "An eTRAKiT phase now exits nonzero only when request errors stopped it "
-        "before the frontier, so the run added no permits or projects. Before "
-        "2026-11-27 this exited 0 and a week of Oceanside permits went unnoticed.",
     ),
     (
         "loss",
@@ -93,27 +79,15 @@ _RULES: list[tuple[str, re.Pattern, str]] = [
     ),
     (
         "loss",
-        re.compile(r"Extraction script crashed", re.I),
-        "A crash, not a degradation: whatever was in that window is lost until "
-        "someone looks.",
+        re.compile(r"authentication is broken", re.I),
+        "Extraction runs on a sign-in that lapses. When it does, every run extracts "
+        "nothing and still logs \"Pipeline complete\", so nothing else raises it.",
     ),
     (
         "loss",
-        re.compile(r"was terminated/killed", re.I),
-        "The run did not finish, so its scrape is partial and nothing retries "
-        "it before the next scheduled run.",
-    ),
-    (
-        "loss",
-        re.compile(r"^Overlapping run:", re.I),
-        "A previous run never completed. Two scrapes writing the same data dirs "
-        "is how a half-written record happens.",
-    ),
-    (
-        "loss",
-        re.compile(r"needs manual investigation|did not help", re.I),
-        "The doctor's own escalation: it applied fixes, they changed nothing, "
-        "and it is explicitly asking for a person.",
+        re.compile(r"^Low extraction throughput", re.I),
+        "Documents are queued and almost none are being extracted, without a crash "
+        "to report it. A slow stall is the same loss as a stopped one.",
     ),
     # ── degraded: working, and working worse ──
     (
@@ -125,49 +99,24 @@ _RULES: list[tuple[str, re.Pattern, str]] = [
     ),
     (
         "degraded",
-        re.compile(r"^Slow phase:", re.I),
-        "Slow is not broken. 452 of the recorded findings are slow phases and "
-        "none of them cost a document.",
-    ),
-    (
-        "degraded",
-        re.compile(r"fetch had \d+ error\(s\) in recent log", re.I),
-        "The single largest family in the history and the least actionable: a "
-        "few per-request errors inside a run that still returned documents.",
-    ),
-    (
-        "degraded",
         re.compile(r"rate-limited|Session limit hit", re.I),
         "Self-healing. The window is wasted and the next one is not, and the "
         "backlog is picked up by the cold extraction pass.",
     ),
-    (
-        "degraded",
-        re.compile(r"failed \d+x in run \S+", re.I),
-        "A per-document download or parse failure, already recorded in "
-        "errors.jsonl and replayable from a fixture. Counting these on "
-        "2026-11-22 found 24 of 26 non-PDF responses came from two URLs, so "
-        "most are a known unsupported type rather than a break.",
-    ),
-    (
-        "degraded",
-        re.compile(r"^Auto-fix (failed|timed out)", re.I),
-        "The self-healer failing does not itself lose content. Whatever it was "
-        "trying to fix reports itself under its own finding.",
-    ),
-    (
-        "degraded",
-        re.compile(r"claude CLI not (available|in PATH)", re.I),
-        "Auto-fix is off for this run. The diagnosis still happened and still "
-        "persisted.",
-    ),
-    (
-        "degraded",
-        re.compile(r"JSON parse error rate|--json-schema", re.I),
-        "A flag to check, with the extraction log naming the records. Worth "
-        "doing, not worth waking for.",
-    ),
     # ── backlog: a known queue, worked through deliberately ──
+    (
+        "backlog",
+        re.compile(r"^Oversized non-meeting file:", re.I),
+        "A plan set or schedule too big to be meeting text. The doctor skip-marks "
+        "it in the same run.",
+    ),
+    (
+        "backlog",
+        re.compile(r"^(Run `claude /login`|Auth is broken|Blocking files have been "
+                   r"skipped|Files with 3\+ failures)", re.I),
+        "Advice attached to a finding, which is classified on its own. Sending both "
+        "would file one problem twice.",
+    ),
     (
         "backlog",
         re.compile(r"null date", re.I),
@@ -215,12 +164,6 @@ _RULES: list[tuple[str, re.Pattern, str]] = [
         "Cloudflare, which escribe-sweep retries five times a day. Paused is "
         "the designed response to it, not a fault.",
     ),
-    (
-        "degraded",
-        re.compile(r"firecrawl CLI not installed", re.I),
-        "A fallback is unavailable while the primary path still works. Worth "
-        "fixing, and nothing is lost while it waits.",
-    ),
 ]
 
 # ── the coverage gap, which needs a number rather than a pattern ──
@@ -245,7 +188,7 @@ _COVERAGE_WHY_BACKLOG = (
     "document is ordinary; it is the share that distinguishes a broken fetch."
 )
 
-# What is worth writing an alert file for. `unknown` is in here on purpose.
+# What is worth sending to GlitchTip. `unknown` is in here on purpose.
 ALERTABLE = ("loss", "unknown")
 
 
@@ -285,7 +228,7 @@ def triage(diagnosis: dict) -> dict[str, list[str]]:
 
 
 def alertable(diagnosis: dict) -> list[str]:
-    """The findings that justify an alert file, in severity order."""
+    """The findings worth a GlitchTip issue, in severity order."""
     grouped = triage(diagnosis)
     out: list[str] = []
     for sev in ALERTABLE:
@@ -296,7 +239,7 @@ def alertable(diagnosis: dict) -> list[str]:
 def why(text: str) -> str:
     """The recorded reason a finding is classified the way it is.
 
-    Carried into the alert body so the file says why it is interrupting, rather
+    Carried into the GlitchTip event so it says why it is interrupting, rather
     than only what it found.
     """
     hit = _COVERAGE.search(text or "")

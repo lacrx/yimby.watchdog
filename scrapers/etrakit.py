@@ -337,9 +337,9 @@ def _make_session(retry_500=True, tls_name=None):
 #     and applied date. That rejects a host that is down, fails TLS, or serves a
 #     different or older database. etrakit.oceansideca.org is that last case: it
 #     answers, and it is a separate copy missing everything after BLDG26-1706;
-#   - using anything but the first host is logged to errors.jsonl, which the doctor
-#     shows as a degraded finding, so a fallback is seen without paging anyone;
-#   - no host passing exits nonzero, which is a loss finding and an alert.
+#   - using anything but the first host goes to errors.jsonl and GlitchTip as an
+#     `etrakit host` record, so a fallback is seen without failing the run;
+#   - no host passing exits nonzero, which civic-pipeline sends to GlitchTip.
 
 def _hosts(permit_config):
     """[(base_url, tls_name)] in the order to try them."""
@@ -403,8 +403,8 @@ def _connect(agency, permit_config, retry_500=True):
 
 # A scrape that stopped on request errors did not reach the frontier, so this
 # run is missing whatever is past it. Exit nonzero so civic-pipeline records
-# the phase as failed (errors.jsonl, an ERROR line, and a loss-class doctor
-# finding) instead of logging "done" over an outage, as it did for a week from
+# the phase as failed (errors.jsonl, an ERROR line, and a GlitchTip issue)
+# instead of logging "done" over an outage, as it did for a week from
 # 2026-11-24 when Oceanside's server began presenting another host's certificate.
 EXIT_REQUEST_ERRORS = 1
 
