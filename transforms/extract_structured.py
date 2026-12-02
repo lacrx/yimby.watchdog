@@ -239,7 +239,8 @@ def _drop_stray_keys(record):
 
 
 _KEPT_EXTRA_KEYS = {"advocacy_score", "advocacy_reason", "notes", "permit_items",
-                    "fact_check", "key_quotes_unverified", "council_positions_unverified"}
+                    "fact_check", "key_quotes_unverified", "council_positions_unverified",
+                    "reader_check"}
 
 
 def _normalize_record(raw):
