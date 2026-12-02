@@ -578,6 +578,11 @@ fi
 # PHASE 2: PROCESS — merge and roll up existing records
 # ═══════════════════════════════════════════
 
+# ── 2a.0: Check extracted facts against source text (records not yet checked) ──
+RC=0
+timeout -k 30 1800 python3 transforms/fact_check.py < /dev/null >> data/fact-check.log 2>&1 || RC=$?
+[ "$RC" -ne 0 ] && phase_warning "Fact check failed." "Fact check" "$RC" data/fact-check.log
+
 # ── 2a: Merge per-document records into per-meeting records ──
 log "Merging per-meeting records..."
 MERGE_RC=0
@@ -644,6 +649,21 @@ log "Monthly rollups done."
 # ═══════════════════════════════════════════
 # Documents from meetings in the last 14 days. No time limit — these
 # must always be processed. Failures are logged loudly.
+
+# Scans pdftotext left empty: OCR them so tonight's extraction can read them.
+# The script stops starting docs after 25 minutes; the outer timeout covers
+# one long scan past that. What is left waits for the next run. A scan OCR
+# cannot read is re-marked ocr_failed and not retried.
+if [ -z "$HOT_ONLY" ]; then
+    log "OCR of scanned documents..."
+    OCR_RC=0
+    timeout -k 30 5400 python3 scripts/ocr_scanned.py --minutes 25 < /dev/null \
+        >> data/ocr-scanned.log 2>&1 || OCR_RC=$?
+    if [ "$OCR_RC" -ne 0 ]; then
+        phase_warning "OCR of scanned documents failed (exit $OCR_RC)." "OCR scanned" "$OCR_RC" data/ocr-scanned.log
+    fi
+    log "OCR done."
+fi
 
 python3 transforms/extract_structured.py --tally >> data/structured-extraction.log 2>&1 || true
 

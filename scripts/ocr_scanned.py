@@ -9,28 +9,33 @@ an existing .txt unless the OCR text is longer. Only too_short markers are remov
 Tools are located with shutil.which. Set OCR_TOOLS_PATH (os.pathsep-separated dirs)
 to prepend extra directories to PATH.
 
+A scan OCR cannot read is re-marked ocr_failed, so the nightly pipeline run
+(civic-pipeline, before extraction, with --minutes) does not retry it.
+
 Usage:
-    python scripts/ocr_scanned.py --year 2022 2023
-    python scripts/ocr_scanned.py --year 2022 --dry-run
+    python scripts/ocr_scanned.py --dry-run
+    python scripts/ocr_scanned.py --year 2022 2023 --agency oceanside
+    python scripts/ocr_scanned.py --minutes 25
 """
 
 import argparse
 import json
+import re
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
+from datetime import datetime
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
-from civic_utils import agency_data_dir
+from civic_utils import DATA_DIR, agency_data_dir, agency_docs_dir, load_agencies
 
-DATA_DIR = agency_data_dir("oceanside")
-DOC_DIR = DATA_DIR / "documents"
-STRUCTURED_DIR = REPO_ROOT / "data" / "structured"
+STRUCTURED_DIR = DATA_DIR / "structured"
 
 OCR_TOOLS_PATH = os.environ.get("OCR_TOOLS_PATH", "")
 OCR_REASONS = ("too_short", "garbled_pdf")
@@ -83,37 +88,73 @@ def ocr_timeout(pages, pdf_path):
     return min(MAX_TIMEOUT, max(BASE_TIMEOUT, PER_PAGE_TIMEOUT * pages))
 
 
-def skip_reason(fname):
-    """Reason from DOC_DIR/<fname>.skip, or None if absent/unreadable."""
-    sp = DOC_DIR / (fname + ".skip")
-    if not sp.exists():
+def skip_reason(skip_path):
+    """Reason in a .skip marker, or None if absent/unreadable."""
+    if not skip_path.exists():
         return None
     try:
-        return json.loads(sp.read_text()).get("reason", "unknown")
+        return json.loads(skip_path.read_text()).get("reason", "unknown")
     except (json.JSONDecodeError, OSError, AttributeError):
         return "unknown"
 
 
-def find_unextracted(years):
-    idx_path = DATA_DIR / "doc-index.json"
-    idx = json.loads(idx_path.read_text()).get("documents", {})
+# ocrmypdf exit codes that are about the machine, not the scan: 3 missing
+# dependency, 5 file access, 130 interrupted; negative is a signal (OOM kill).
+TOOL_EXITS = {3, 5, 130}
+
+
+def doc_specific(err):
+    """An OCR failure that is about this scan, so retrying it tomorrow is pointless."""
+    m = re.match(r"exit (-?\d+):", str(err))
+    if m:
+        code = int(m.group(1))
+        return code >= 0 and code not in TOOL_EXITS
+    return True
+
+
+def find_unextracted(years=None, slugs=None):
+    """Scanned docs worth OCR: a too_short/garbled marker, a PDF beside it, no record.
+
+    Walks every enabled agency's documents dir (Oceanside alone was the old scope).
+    A doc whose PDF was never kept cannot be OCR'd here; redownload_skipped.py
+    covers Oceanside's. years filters on the doc index meeting date.
+    """
     docs = []
-    for fname, meta in sorted(idx.items()):
-        d = meta.get("meeting_date", "")
-        if not d or not any(d.startswith(y) for y in years):
+    for slug in sorted(slugs or load_agencies(enabled_only=True)):
+        ddir = agency_docs_dir(slug)
+        if not ddir.exists():
             continue
-        stem = fname[:-4] if fname.endswith(".txt") else fname
-        if (STRUCTURED_DIR / (stem + ".json")).exists():
-            continue
-        reason = skip_reason(fname)
-        if reason not in OCR_REASONS:
-            continue
-        pdf_path = DOC_DIR / (stem + ".pdf")
-        if not pdf_path.exists():
-            continue
-        docs.append({"fname": fname, "stem": stem, "pdf": pdf_path, "date": d,
-                     "reason": reason})
+        idx = {}
+        if years:
+            ip = agency_data_dir(slug) / "doc-index.json"
+            if ip.exists():
+                idx = json.loads(ip.read_text()).get("documents", {})
+        for sp in sorted(ddir.glob("*.txt.skip")):
+            fname = sp.name[:-len(".skip")]
+            stem = fname[:-4]
+            d = (idx.get(fname) or {}).get("meeting_date", "")
+            if years and not any(d.startswith(y) for y in years):
+                continue
+            reason = skip_reason(sp)
+            if reason not in OCR_REASONS:
+                continue
+            pdf_path = ddir / (stem + ".pdf")
+            if not pdf_path.exists() or (STRUCTURED_DIR / (stem + ".json")).exists():
+                continue
+            docs.append({"fname": fname, "stem": stem, "pdf": pdf_path, "date": d,
+                         "reason": reason, "dir": ddir})
     return docs
+
+
+def mark_failed(skip_path, err):
+    """Record a failed OCR so the nightly run does not retry the same scan forever."""
+    try:
+        data = json.loads(skip_path.read_text())
+    except (json.JSONDecodeError, OSError):
+        data = {}
+    data.update({"reason": "ocr_failed", "ocr_error": str(err)[:200],
+                 "ocr_at": datetime.now().isoformat()})
+    skip_path.write_text(json.dumps(data))
 
 
 def ocr_pdf(pdf_path, txt_path):
@@ -133,7 +174,7 @@ def ocr_pdf(pdf_path, txt_path):
             capture_output=True, text=True, timeout=timeout, env=env
         )
         if result.returncode != 0:
-            return None, result.stderr[:200]
+            return None, f"exit {result.returncode}: {result.stderr[-200:]}"
 
         if os.path.exists(tmp_txt_path):
             text = open(tmp_txt_path).read().strip()
@@ -157,12 +198,18 @@ def ocr_pdf(pdf_path, txt_path):
 
 def main():
     parser = argparse.ArgumentParser(description="OCR scanned PDFs")
-    parser.add_argument("--year", nargs="+", required=True)
+    parser.add_argument("--year", nargs="+", help="Only docs from these meeting years")
+    parser.add_argument("--agency", nargs="+", help="Only these agency slugs")
+    parser.add_argument("--minutes", type=float,
+                        help="Stop starting new docs after this many minutes")
+    parser.add_argument("--limit", type=int, help="At most this many docs")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
 
-    docs = find_unextracted(args.year)
-    print(f"Found {len(docs)} skipped docs ({'/'.join(OCR_REASONS)}) for years: {args.year}")
+    docs = find_unextracted(args.year, args.agency)
+    if args.limit:
+        docs = docs[:args.limit]
+    print(f"Found {len(docs)} skipped docs ({'/'.join(OCR_REASONS)}) with a PDF")
 
     if args.dry_run:
         for d in docs:
@@ -174,18 +221,29 @@ def main():
         print(f"ERROR: missing tools: {', '.join(missing)} (set OCR_TOOLS_PATH to add a PATH dir)")
         sys.exit(1)
 
-    ok = 0
-    fail = 0
-    skip_cleared = 0
-
+    deadline = time.monotonic() + args.minutes * 60 if args.minutes else None
+    ok = fail = skip_cleared = tool_errors = 0
     for i, doc in enumerate(docs, 1):
+        if deadline and time.monotonic() > deadline:
+            print(f"Out of time: {len(docs) - i + 1} left for the next run")
+            break
         fname = doc["fname"]
-        txt_path = DOC_DIR / fname
-        skip_path = DOC_DIR / (fname + ".skip")
+        txt_path = doc["dir"] / fname
+        skip_path = doc["dir"] / (fname + ".skip")
 
         print(f"[{i}/{len(docs)}] {fname}...", end=" ", flush=True)
 
         chars, err = ocr_pdf(doc["pdf"], txt_path)
+        if err and not doc_specific(err):
+            # ocrmypdf itself failed (missing ghostscript, full /tmp, OOM): not
+            # this scan's fault, so leave its marker for the next run.
+            print(f"TOOL ERROR: {err}")
+            tool_errors += 1
+            if tool_errors >= 3:
+                print("ERROR: OCR failing on every doc; stopping")
+                sys.exit(1)
+            continue
+        tool_errors = 0
         if chars:
             print(f"{chars} chars")
             ok += 1
@@ -196,10 +254,9 @@ def main():
         else:
             print(f"FAIL: {err}")
             fail += 1
+            mark_failed(skip_path, err)
 
     print(f"\nDone: {ok} OCR'd, {fail} failed, {skip_cleared} skip markers cleared")
-    if ok:
-        print("Run: python transforms/extract_structured.py")
 
 
 if __name__ == "__main__":
