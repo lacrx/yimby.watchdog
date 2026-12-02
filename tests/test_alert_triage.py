@@ -147,18 +147,15 @@ class TestCoverageThreshold(unittest.TestCase):
 
 class TestTriageShape(unittest.TestCase):
     def test_recommendations_are_triaged_too(self):
-        # 45 of the 260 recorded runs carry recommendations, and "needs manual
-        # investigation" is the doctor's own escalation. Reading findings only would drop it.
+        # A recommendation the triage has never seen is new, and must not be dropped
+        # because it arrived as advice rather than as a finding.
         urgent = alert_triage.alertable(
             {
-                "findings": ["Slow phase: City of Testville meetings took 30min"],
-                "recommendations": [
-                    "Previous automatic fixes did not help — needs manual investigation"
-                ],
+                "findings": ["3 structured record(s) have null date"],
+                "recommendations": ["Something nobody has written a pattern for"],
             }
         )
-        self.assertEqual(len(urgent), 1)
-        self.assertIn("manual investigation", urgent[0])
+        self.assertEqual(urgent, ["Something nobody has written a pattern for"])
 
     def test_duplicates_collapse(self):
         same = "SANDAG: no dated meeting document since 2026-09-25 (scraper may be blocked)"
@@ -178,7 +175,7 @@ class TestTriageShape(unittest.TestCase):
         self.assertEqual(alert_triage.severity(None), "backlog")
 
     def test_non_string_findings_are_tolerated(self):
-        grouped = alert_triage.triage({"findings": [42, None, "Slow phase: x took 1min"]})
+        grouped = alert_triage.triage({"findings": [42, None, "eScribe downloads paused (Cloudflare challenge) until 10:00"]})
         self.assertIn("degraded", grouped)
 
 

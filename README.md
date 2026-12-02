@@ -208,7 +208,7 @@ python transforms/housing_projects.py --stats
 ```bash
 # Health checks
 python pipeline_preflight.py              # agency connectivity
-python pipeline_doctor.py                 # post-run diagnostics + autofix
+python pipeline_doctor.py                 # post-run checks for silent data loss + self-heal
 python pipeline_doctor.py --history       # diagnosis history
 
 # Extraction status
@@ -324,7 +324,7 @@ crontab -e
 
 Every stage follows the same rules so failures are visible instead of silent:
 
-- **Phase failures:** `civic-pipeline` logs `[local] ERROR: <phase> failed (rc=N)` or `... timed out` and keeps going. "X done" is only logged on success. `pipeline_doctor.py` reports every ERROR line from the latest run.
+- **Phase failures:** `civic-pipeline` logs `[local] ERROR: <phase> failed (rc=N)` or `... timed out` and keeps going. "X done" is only logged on success. Each one also goes to GlitchTip through `log_phase_error`.
 - **Empty scrapes:** a scraper whose listing parses 0 meetings prints `ERROR: <agency>: listing parsed 0 meetings` and exits 3.
 - **Cloudflare bypass:** `lib/cf_bypass.py` solves the eScribe challenge with a headless Playwright session, reuses the `cf_clearance` cookie, and logs `cf_bypass: OK <domain> (<method>)` or `cf_bypass: FAIL <domain>: <reason>`. Downloads are validated as PDF before they land on disk. One browser per machine (flock on `data/.cf_bypass.lock`).
 - **Meeting flags:** `meeting.json` may carry `cancelled: true`, `superseded_by: <id>` (Granicus `evt` rows replaced by `clip` rows, Oceanside hash ids replaced by numeric ids), `stale: true` or `no_assets: true`. The doctor skips flagged meetings when measuring coverage.
@@ -346,7 +346,7 @@ yimby.watchdog/
 ├── config.local.yaml           # Local dev config (gitignored)
 ├── agencies.yaml               # Agency registry
 ├── pipeline_preflight.py       # Agency connectivity checks
-├── pipeline_doctor.py          # Post-run diagnostics + autofix
+├── pipeline_doctor.py          # Post-run checks for silent data loss + self-heal
 ├── pipeline_estimate.py        # Extraction volume estimator
 ├── scrapers/
 │   ├── oceanside.py            # Legistar HTML

@@ -100,8 +100,8 @@ run_with_timeout() {
 }
 
 # Contract: "ERROR: <desc> failed (rc=N)" or "ERROR: <desc> timed out".
-# Also appends one JSON record to data/pipeline/errors.jsonl, which is what
-# pipeline_doctor.py and any failure-triage loop read. The text line stays
+# Also appends one JSON record to data/pipeline/errors.jsonl and sends it to
+# GlitchTip, which is where the factory triages it. The text line stays
 # because humans and old runs depend on it; the JSON exists so nothing has to
 # re-parse that text to learn what failed.
 # Args: desc, rc, optionally slug and platform when the phase is per-agency, and the
@@ -116,8 +116,8 @@ log_phase_error() {
     record_failure fail "$desc" "$rc" "$phase_log" "$slug" "$platform"
 }
 
-# A failure the pipeline survives and logs as WARNING. The line keeps its text, which
-# pipeline_doctor and alert_triage match on; the record is new.
+# A failure the pipeline survives and logs as WARNING. The line keeps its text for
+# people reading the log; the record sends it to errors.jsonl and GlitchTip.
 # Args: the WARNING text, desc, rc, phase log.
 phase_warning() {
     log "WARNING: $1"
@@ -143,6 +143,8 @@ load_list() {
     out=$(python3 -c "$code") || rc=$?
     if [ "$rc" -ne 0 ] || [ -z "$out" ]; then
         log "ERROR: $desc agency list failed (rc=$rc, empty=$([ -z "$out" ] && echo yes || echo no))" >&2
+        # Callers skip the phase and carry on, so nothing else reports this.
+        record_failure fail "$desc agency list" "$((rc ? rc : 1))" "" >&2
         return 1
     fi
     printf '%s\n' "$out"

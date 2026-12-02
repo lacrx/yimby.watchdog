@@ -12,6 +12,12 @@ paths:
 
 # A diagnosis nobody reads is a diagnosis that did not happen
 
+> **Delivery changed on 2026-12-02.** Alertable findings now go to the factory's GlitchTip
+> through `pipeline_doctor.report_findings`, one issue per finding shape, not to `job-alert`.
+> The triage in `scripts/alert_triage.py` still decides what is alertable. The doctor no
+> longer re-reports failures that already reach GlitchTip on their own. The invariants about
+> the alert file below describe the old channel. See the commit that made the change.
+
 ## Problem
 
 `pipeline_doctor.py` runs at the end of every `civic-pipeline` cron run, twice a day. It
