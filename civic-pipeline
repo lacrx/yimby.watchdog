@@ -666,6 +666,9 @@ log "Monthly rollups done."
 if [ -z "$HOT_ONLY" ]; then
     log "OCR of scanned documents..."
     OCR_RC=0
+    # cron's PATH has no tesseract; the conda one is the build that runs on workhorse
+    # (linuxbrew's needs a newer glibc). .env may override.
+    OCR_TOOLS_PATH="${OCR_TOOLS_PATH:-$HOME/miniconda3/bin}" \
     timeout -k 30 5400 python3 scripts/ocr_scanned.py --minutes 25 < /dev/null \
         >> data/ocr-scanned.log 2>&1 || OCR_RC=$?
     if [ "$OCR_RC" -ne 0 ]; then
