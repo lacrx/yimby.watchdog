@@ -679,12 +679,16 @@ if [ -z "$HOT_ONLY" ]; then
     log "OCR of scanned documents..."
     OCR_RC=0
     # OCR_TOOLS_PATH is set in preflight: cron's PATH has no tesseract.
+    OCR_START=$(wc -l < data/ocr-scanned.log 2>/dev/null || echo 0)
     timeout -k 30 5400 python3 scripts/ocr_scanned.py --minutes 25 < /dev/null \
         >> data/ocr-scanned.log 2>&1 || OCR_RC=$?
     if [ "$OCR_RC" -ne 0 ]; then
         phase_warning "OCR of scanned documents failed (exit $OCR_RC)." "OCR scanned" "$OCR_RC" data/ocr-scanned.log
     fi
-    log "OCR done."
+    # The script's own counts, so a run that found or did nothing says so here.
+    OCR_SUMMARY=$(tail -n +"$((OCR_START + 1))" data/ocr-scanned.log 2>/dev/null \
+        | grep -E '^(Found|Done:|Out of time)' | tr '\n' ' ')
+    log "OCR done. ${OCR_SUMMARY:-no summary in data/ocr-scanned.log}"
 fi
 
 python3 transforms/extract_structured.py --tally >> data/structured-extraction.log 2>&1 || true
