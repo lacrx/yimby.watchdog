@@ -77,5 +77,45 @@ class FailureKind(unittest.TestCase):
         self.assertFalse(o.doc_specific("exit -9: "))
 
 
+class Priority(unittest.TestCase):
+    def test_housing_first_then_newest(self):
+        docs = [{"stem": "1-2-Amendment_1", "date": "2026-05-01"},
+                {"stem": "1-3-Zoning_Ordinance", "date": "2024-01-01"},
+                {"stem": "1-4-Resolution", "date": "2026-09-01"},
+                {"stem": "1-5-CEQA_Exemption", "date": "2025-01-01"}]
+        self.assertEqual([d["stem"] for d in o.priority_first(docs)],
+                         ["1-5-CEQA_Exemption", "1-3-Zoning_Ordinance",
+                          "1-4-Resolution", "1-2-Amendment_1"])
+
+
+class RedownloadKeepsScans(unittest.TestCase):
+    """A re-download with no text layer keeps the PDF, so OCR can reach it."""
+
+    def test_scan_pdf_kept_for_ocr(self):
+        import importlib
+        try:
+            rd = importlib.import_module("redownload_skipped")
+        except Exception as exc:  # scraper deps missing in a bare env
+            self.skipTest(f"redownload_skipped not importable: {exc}")
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            (d / "1-2-scan.txt").write_text("")
+            (d / "1-2-scan.txt.skip").write_text(json.dumps({"reason": "too_short"}))
+
+            def fake_download(url, dest):
+                Path(dest).write_bytes(b"%PDF-1.4 image only")
+                return True
+
+            with mock.patch.object(rd, "DOC_DIR", d), \
+                    mock.patch.object(rd, "get_attachment_url", lambda m, f: "http://x/1.pdf"), \
+                    mock.patch.object(rd, "download_pdf", fake_download), \
+                    mock.patch.object(rd, "extract_text", lambda p: "  "):
+                result = rd.redownload_and_extract(
+                    {"fname": "1-2-scan.txt", "stem": "1-2-scan", "mid": "1"})
+            self.assertEqual(result, "kept")
+            self.assertTrue((d / "1-2-scan.pdf").exists())
+            self.assertTrue((d / "1-2-scan.txt.skip").exists())
+
+
 if __name__ == "__main__":
     unittest.main()

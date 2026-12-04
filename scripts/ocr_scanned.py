@@ -44,6 +44,17 @@ MIN_CLEAR_CHARS = 100            # matches extract_structured.MIN_DOC_CHARS
 BASE_TIMEOUT = 300
 PER_PAGE_TIMEOUT = 30
 MAX_TIMEOUT = 3600
+# Filenames that are housing and land-use documents: OCR'd first when the
+# nightly time budget cannot cover the whole queue.
+PRIORITY_RE = re.compile(
+    r"housing|density|adu|zon(e|ing)|eir|ceqa|general_plan|tentative|parcel|"
+    r"development|subdivision|affordable|sb_?9|sb_?35|specific_plan", re.I)
+
+
+def priority_first(docs):
+    """Housing and land-use scans first, then newest first; stable otherwise."""
+    newest = sorted(docs, key=lambda d: d["date"], reverse=True)
+    return sorted(newest, key=lambda d: not PRIORITY_RE.search(d["stem"]))
 
 
 def tool_env():
@@ -124,11 +135,14 @@ def find_unextracted(years=None, slugs=None):
         ddir = agency_docs_dir(slug)
         if not ddir.exists():
             continue
+        # Always read: the dates filter --year and order the queue newest first.
         idx = {}
-        if years:
-            ip = agency_data_dir(slug) / "doc-index.json"
-            if ip.exists():
+        ip = agency_data_dir(slug) / "doc-index.json"
+        if ip.exists():
+            try:
                 idx = json.loads(ip.read_text()).get("documents", {})
+            except (json.JSONDecodeError, OSError, AttributeError):
+                idx = {}
         for sp in sorted(ddir.glob("*.txt.skip")):
             fname = sp.name[:-len(".skip")]
             stem = fname[:-4]
@@ -206,7 +220,7 @@ def main():
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
 
-    docs = find_unextracted(args.year, args.agency)
+    docs = priority_first(find_unextracted(args.year, args.agency))
     if args.limit:
         docs = docs[:args.limit]
     print(f"Found {len(docs)} skipped docs ({'/'.join(OCR_REASONS)}) with a PDF")

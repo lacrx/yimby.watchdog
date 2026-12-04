@@ -194,6 +194,13 @@ def redownload_and_extract(doc, dry_run=False):
         text = extract_text(tmp_pdf) or ""
         n = len(text.strip())
         if n < MIN_TEXT_CHARS:
+            # A scan with no text layer. Keep the validated PDF beside its
+            # too_short marker so ocr_scanned.py can read it; without the PDF
+            # the OCR step skips the doc forever (717 Oceanside docs, 2026-12-04).
+            if not pdf_path.exists():
+                shutil.move(str(tmp_pdf), str(pdf_path))
+                print(f"    No text layer ({n} chars): kept the PDF for OCR")
+                return "kept"
             print(f"    Re-extracted text still too short ({n} chars)")
             return False
 
@@ -239,11 +246,15 @@ def main():
 
     fixed = 0
     failed = 0
+    kept = 0
     for mid, docs in sorted(by_meeting.items()):
         print(f"Meeting {mid} ({docs[0]['body']}, {docs[0]['date']}):")
         for doc in docs:
             try:
-                if redownload_and_extract(doc, dry_run=args.dry_run):
+                result = redownload_and_extract(doc, dry_run=args.dry_run)
+                if result == "kept":
+                    kept += 1
+                elif result:
                     fixed += 1
                 else:
                     failed += 1
@@ -252,9 +263,12 @@ def main():
                 failed += 1
         time.sleep(1)  # rate limit
 
-    print(f"\nResults: {fixed} fixed, {failed} failed, {len(skipped) - fixed - failed} skipped")
+    print(f"\nResults: {fixed} fixed, {kept} scans kept for OCR, {failed} failed, "
+          f"{len(skipped) - fixed - kept - failed} skipped")
     if fixed and not args.dry_run:
         print("Run extract_structured.py to process the newly extracted text.")
+    if kept and not args.dry_run:
+        print("Run ocr_scanned.py to read the kept scans.")
 
 
 if __name__ == "__main__":
