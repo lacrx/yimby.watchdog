@@ -19,6 +19,7 @@ Called automatically at end of civic-pipeline. Can also run standalone.
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -122,6 +123,45 @@ def get_extraction_streak(log_lines, now=None):
             out["last_productive_run"] = current_date
             out["zero_extraction_runs"] = 0  # streak broken
     return out
+
+
+_RUN_LINE = re.compile(r"Starting civic pipeline \(mode=\w+ run=(\S+)\)")
+
+
+def last_run_warnings(log_lines, errors_path, env_run=None):
+    """(run id, [phase]) for the phases civic-pipeline itself recorded as failed in its
+    latest run. Inside a run that is this run; from a shell, the last one in the log.
+
+    These already reached GlitchTip when they happened, so they are printed as notes,
+    not findings. Without them a morning check read "No issues found" on 2026-12-03
+    while that night's OCR phase had failed.
+    """
+    run = env_run
+    if not run:
+        for line in reversed(log_lines):
+            m = _RUN_LINE.search(line)
+            if m:
+                run = m.group(1)
+                break
+    if not run:
+        return None, []
+    phases = []
+    try:
+        with open(errors_path) as f:
+            for line in f:
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                if e.get("run_id") == run and e.get("source") == "orchestrator":
+                    label = e.get("phase") or "?"
+                    if e.get("agency"):
+                        label = f"{e['agency']} {label}"
+                    if label not in phases:
+                        phases.append(label)
+    except OSError:
+        pass
+    return run, phases
 
 
 def find_blocking_files():
@@ -809,6 +849,13 @@ def diagnose(dry_run=False):
         diagnosis["findings"].append(finding)
         print(f"  FINDING: {finding}")
 
+    run, warned = last_run_warnings(read_tail(PIPELINE_LOG, 5000), civic_utils.ERRORS_LOG,
+                                    os.environ.get("WATCHDOG_RUN_ID"))
+    diagnosis["stats"]["run_warnings"] = warned
+    if warned:
+        print(f"  note: run {run} had {len(warned)} failed phase(s), already sent to "
+              f"GlitchTip: {', '.join(warned)}")
+
     # ─── Finding: agencies that stopped producing documents ───
 
     for name, newest, reason in find_stale_agencies():
@@ -1053,7 +1100,10 @@ def diagnose(dry_run=False):
 
     print()
     if not diagnosis["findings"]:
-        print("  No issues found. Pipeline is healthy.")
+        if warned:
+            print("  No silent failures found. Phases above failed loudly; see GlitchTip.")
+        else:
+            print("  No issues found. Pipeline is healthy.")
         diagnosis["status"] = "healthy"
     elif not diagnosis["fixes_applied"] and not diagnosis["recommendations"]:
         diagnosis["status"] = "issues_found"

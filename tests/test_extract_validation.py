@@ -66,5 +66,49 @@ class Clean(unittest.TestCase):
         self.assertEqual(self.read("state.json"), {"hhh": 1})
 
 
+NOISE = ("ITEM No.11; c9920 LOQLwI - .— H ubmom “.mL $990.0 w - 1 _..E_cxm_ E 255. "
+         "__®>:o$9c_ cw 53> 226$ EmU cog: commmaé _ mczmﬂ m. Emmi 9 Ecstoqqo cw m>mc m>> . "
+         ".55. 50,2 mcozmczmmb J 4523; can E52 538 EOE m5 6 _ qmg 52m Em; mEmcwmoO ")
+AGENDA = ("OCEANSIDE HARBOR DIVISION AGENDA. The meeting of the Harbor and Beaches Advisory "
+          "Committee will be held by Zoom. Approval of the minutes of the regular meeting. ")
+PLANS = "BLDG. 11 EV-R 24'-0\" DRIVE AISLE PAD 146.2 TW@FG PROPOSED 4\" PVC STORM DRAIN "
+SPANISH = "Fecha: Miércoles, 25 de marzo de 2026. Ubicación: Sala del Consejo, Cuarta Avenida. "
+
+
+class CanonicalAgency(unittest.TestCase):
+    def test_folder_names_the_agency(self):
+        import civic_utils
+        src = civic_utils.DATA_DIR / "oceanside" / "documents" / "x-agenda.txt"
+        self.assertEqual(es.canonical_agency(src, "Oceanside Public Library"), "City of Oceanside")
+        self.assertEqual(es.canonical_agency(Path("/tmp/x.txt"), "Carlsbad"), "Carlsbad")
+
+
+class UntrackedBody(unittest.TestCase):
+    def test_listed_body_and_its_parts_are_skipped(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "doc-index.json").write_text(json.dumps({"documents": {
+                "a-agenda.txt": {"body": "Library Board of Trustees"},
+                "b-agenda.txt": {"body": "Housing Commission"}}}))
+            agencies = {"oceanside": {"skip_extract_bodies": ["library board of trustees"]}}
+            with mock.patch.object(es, "load_agencies", return_value=agencies), \
+                    mock.patch.object(es, "agency_data_dir", return_value=Path(d)), \
+                    mock.patch.object(es, "_untracked", None):
+                self.assertEqual(es.untracked_body(Path("a-agenda.txt")), "Library Board of Trustees")
+                self.assertTrue(es.untracked_body(Path("a-agenda-part03.txt")))
+                self.assertIsNone(es.untracked_body(Path("b-agenda.txt")))
+
+
+class OcrNoise(unittest.TestCase):
+    def test_noise_is_garbled_and_real_text_is_not(self):
+        self.assertEqual(es.is_skippable(NOISE * 3), "garbled_pdf")
+        for clean in (AGENDA, PLANS, SPANISH):
+            self.assertIsNone(es.is_skippable(clean * 5), clean[:20])
+
+    def test_a_long_packet_with_readable_text_inside_is_kept(self):
+        packet = NOISE * 300 + AGENDA * 300 + NOISE * 300
+        self.assertFalse(es.is_ocr_noise(packet))
+        self.assertTrue(es.is_ocr_noise(NOISE * 900))
+
+
 if __name__ == "__main__":
     unittest.main()
