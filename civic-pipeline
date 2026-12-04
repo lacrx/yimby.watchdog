@@ -258,6 +258,18 @@ if [ "$PREFLIGHT_RC" -eq 2 ]; then
 elif [ "$PREFLIGHT_RC" -eq 1 ]; then
     log "Preflight: some agencies unhealthy (see data/preflight.log). Continuing with healthy ones."
 fi
+# Every tool a phase calls, checked on this run's own PATH (cron's, not a login shell's),
+# so a missing one is named here at 01:00 instead of failing a phase hours in.
+# tesseract is looked for where the OCR phase looks.
+export OCR_TOOLS_PATH="${OCR_TOOLS_PATH:-$HOME/miniconda3/bin}"
+MISSING_TOOLS=""
+for tool in python3 timeout aws pdftotext claude; do
+    command -v "$tool" >/dev/null 2>&1 || MISSING_TOOLS="$MISSING_TOOLS $tool"
+done
+PATH="$OCR_TOOLS_PATH:$PATH" command -v tesseract >/dev/null 2>&1 || MISSING_TOOLS="$MISSING_TOOLS tesseract"
+if [ -n "$MISSING_TOOLS" ]; then
+    phase_warning "Preflight: missing tools on this run's PATH:$MISSING_TOOLS" "Preflight tools" 1
+fi
 log "Preflight done."
 
 # ═══════════════════════════════════════════
@@ -666,9 +678,7 @@ log "Monthly rollups done."
 if [ -z "$HOT_ONLY" ]; then
     log "OCR of scanned documents..."
     OCR_RC=0
-    # cron's PATH has no tesseract; the conda one is the build that runs on workhorse
-    # (linuxbrew's needs a newer glibc). .env may override.
-    OCR_TOOLS_PATH="${OCR_TOOLS_PATH:-$HOME/miniconda3/bin}" \
+    # OCR_TOOLS_PATH is set in preflight: cron's PATH has no tesseract.
     timeout -k 30 5400 python3 scripts/ocr_scanned.py --minutes 25 < /dev/null \
         >> data/ocr-scanned.log 2>&1 || OCR_RC=$?
     if [ "$OCR_RC" -ne 0 ]; then

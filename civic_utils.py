@@ -421,6 +421,11 @@ def _try_browser_bypass(url, dest_path):
     return False
 
 
+def nofile_marker(dest_path):
+    """Marker beside a download the source listed but served empty."""
+    return dest_path.with_name(dest_path.name + ".nofile")
+
+
 def download_pdf(url, dest_path, headers=None, verify=True):
     """Download a PDF. Skips if already exists and valid.
 
@@ -430,6 +435,8 @@ def download_pdf(url, dest_path, headers=None, verify=True):
     """
     if dest_path.with_suffix(".docx").exists() and dest_path.with_suffix(".txt").exists():
         return True  # fetched before as a .docx; see _save_docx
+    if nofile_marker(dest_path).exists():
+        return False  # the source served nothing for it before; see below
     if dest_path.exists() and dest_path.stat().st_size > 0:
         if dest_path.suffix.lower() != ".pdf" or _is_pdf_file(dest_path):
             return True
@@ -461,6 +468,15 @@ def download_pdf(url, dest_path, headers=None, verify=True):
         if _save_docx(resp.content, dest_path):
             print(f"  download: kept a .docx as text for {url}", flush=True)
             return True
+        if resp.status_code == 200 and not resp.content:
+            # A listed file the source serves as an empty 200 has no file behind it:
+            # 29 Oceanside records-site blobs from 2020-22 do (checked 2026-12-04;
+            # every other blob downloads). Not a failure to page anyone about, and
+            # not worth fetching again: the marker stops both.
+            nofile_marker(dest_path).write_text(json.dumps(
+                {"url": url, "at": datetime.now().astimezone().isoformat(timespec="seconds")}))
+            print(f"  download: source has no file (empty 200) for {url}", flush=True)
+            return False
         print(f"  download: non-PDF response ({resp.status_code}, "
               f"{resp.headers.get('Content-Type', '?')}) for {url}", flush=True)
         agency = _agency_from_path(dest_path)

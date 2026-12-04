@@ -33,7 +33,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 from civic_utils import (all_docs_dirs, all_meetings_dirs, load_json, agency_data_dir,
                          agency_docs_dir, load_agencies, claude_p_command,
-                         failure_entry, report_exception, report_failure)
+                         failure_entry, report_exception, report_failure,
+                         _agency_from_path)
 from transforms.triage import predict_relevance, is_numeric_chunk, numeric_ratio
 from transforms.fact_check import check_record
 import config
@@ -1107,6 +1108,35 @@ def load_doc_index():
     return index
 
 
+_untracked = None
+
+
+def untracked_body(source_path):
+    """The body name when this source belongs to a body its agency lists under
+    skip_extract_bodies, else None. Such docs stay fetched but are never sent to the
+    model: on 2026-12-04 Oceanside's Library Board, Harbor and Beaches, Arts, Parks and
+    Recreation and Police and Fire had 1% or fewer records with a housing item.
+    """
+    global _untracked
+    if _untracked is None:
+        _untracked = {}
+        for slug, cfg in load_agencies(enabled_only=True).items():
+            skip = {b.lower() for b in cfg.get("skip_extract_bodies") or []}
+            idx_path = agency_data_dir(slug) / "doc-index.json"
+            if not skip or not idx_path.exists():
+                continue
+            try:
+                docs = json.loads(idx_path.read_text()).get("documents", {})
+            except (json.JSONDecodeError, OSError):
+                continue
+            for fname, info in docs.items():
+                body = (info or {}).get("body") or ""
+                if body.lower() in skip:
+                    _untracked[fname] = body
+    # A split part (x-part02.txt) is indexed under its parent's name.
+    return _untracked.get(re.sub(r"-part\d+\.txt$", ".txt", source_path.name))
+
+
 def collect_all_sources(queue=None, hot_days=14, include_tally=False, skip_forward_backlog=False):
     """Collect raw source files, optionally filtered by queue.
 
@@ -1183,6 +1213,45 @@ def needs_reextraction(source_path, out_path):
         return True
 
 
+_STOPWORDS = frozenset({
+    "the", "of", "and", "to", "a", "in", "for", "is", "on", "that", "by", "with", "be",
+    "as", "at", "this", "from", "or", "are", "an", "it", "was", "will", "not", "have",
+    "has", "which", "been", "shall", "may"})
+_CASE_FLIP = re.compile(r"[a-z][A-Z]")
+_WEDGED = re.compile(r"[^\W\d_][^\w\s.,;:'\"()\-/&#%$’‘“”–—@●•][^\W\d_]")
+
+
+def is_ocr_noise(text):
+    """Text a bad text layer or a failed OCR made: letters, but not words.
+
+    The alpha-ratio test above passes it (it is mostly letters), so until 2026-12-04 it
+    was extracted into empty records (Oceanside Harbor staff reports from 2020-21, e.g.
+    "c9920 LOQLwI ubmom"). Two signals together: at least 15% of the letter tokens break
+    mid-word into the wrong case or a stray symbol, and under 3% of all tokens are common
+    English function words. Plan sheets and tables have few function words but clean
+    tokens; Spanish agendas have accents but no case flips. A long document must be noise
+    at its start, middle and end: 13 long packets open with a garbled plan set and then
+    carry readable text. Checked on all 14,606 sources on 2026-12-04: 10 match, all noise.
+    """
+    size = 20000
+    if len(text) <= size:
+        return _noise_window(text)
+    step = (len(text) - size) // 2
+    return all(_noise_window(text[i * step:i * step + size]) for i in range(3))
+
+
+def _noise_window(sample):
+    tokens = sample.split()
+    if not tokens:
+        return False
+    letters = [t.strip(".,;:()[]\"'") for t in tokens if sum(c.isalpha() for c in t) >= 3]
+    if not letters:
+        return False
+    odd = sum(1 for t in letters if _CASE_FLIP.search(t) or _WEDGED.search(t))
+    function = sum(1 for w in re.findall(r"[A-Za-z]+", sample) if w.lower() in _STOPWORDS)
+    return odd / len(letters) >= 0.15 and function / len(tokens) < 0.03
+
+
 def is_skippable(text):
     """Check if text is un-extractable garbage from PDF rendering."""
     stripped = text.strip()
@@ -1203,6 +1272,9 @@ def is_skippable(text):
         if avg_len < 3 and len(non_empty) > 50:
             return "garbled_pdf"
 
+    if is_ocr_noise(stripped):
+        return "garbled_pdf"
+
     lower = stripped[:2000].lower()
     skip_keywords = ["salary schedule", "revised architectural plans", "plan set\n"]
     for kw in skip_keywords:
@@ -1214,6 +1286,19 @@ def is_skippable(text):
 
 MIN_DOC_CHARS = 100                 # below this a source is "too_short"
 REPEATED_FAILURE_EXPIRY_DAYS = 14   # repeated_failure markers are retried after this
+
+
+def canonical_agency(source_path, model_agency=None):
+    """The agencies.yaml name for the agency whose data dir holds this source.
+
+    The model reads the agency off the page, so one city came back 75 ways
+    ("Carlsbad", "carlsbad", "City of Oceanside / Oceanside Public Library") and
+    meeting_merge's majority vote and the summaries' name filter split on them.
+    The folder is the truth. A source outside data/<slug>/ keeps the model's value.
+    """
+    slug = _agency_from_path(source_path)
+    name = (load_agencies(enabled_only=False).get(slug) or {}).get("name")
+    return name or model_agency
 
 
 def write_skip_marker(source_path, reason):
@@ -1681,6 +1766,14 @@ def cmd_extract(args):
                 label = f"[{source_type}]" if source_type == "transcript" else ""
                 print(f"[{i+1}/{len(to_process)}] {sf.name} {label}")
 
+                body = untracked_body(sf)
+                if body:
+                    write_skip_marker(sf, "body_not_tracked")
+                    skipped += 1
+                    print(f"  Skipping permanently: {body} is not tracked")
+                    i += 1
+                    continue
+
                 text = sf.read_text()
 
                 skip_reason = is_skippable(text)
@@ -1751,6 +1844,7 @@ def cmd_extract(args):
                             partial["meeting_id"] = mid
                         partial["_source"] = sf.name
                         partial["_source_type"] = source_type
+                        partial["agency"] = canonical_agency(sf, partial.get("agency"))
                         check_record(partial, text)
                         out_path.write_text(json.dumps(partial, indent=2, default=str))
                         success += 1
@@ -1834,6 +1928,7 @@ def cmd_extract(args):
                             record["date"] = _parse_date_from_filename(sf.name)
                     record["_source"] = sf.name
                     record["_source_type"] = source_type
+                    record["agency"] = canonical_agency(sf, record.get("agency"))
                     record = _sanitize_state_legislature_votes(record)
                     check_record(record, text)
 

@@ -38,6 +38,14 @@ agencies:
       - Harbor and Beaches Advisory Committee
       - Citizen Investment Oversight Committee
       - Measure X Citizen Oversight Committee
+    # Fetched, but never sent to the model: 1% or fewer of their records had a
+    # housing item (2026-12-04, 843 records). Utilities stays: capacity and fees.
+    skip_extract_bodies:
+      - Library Board of Trustees
+      - Harbor and Beaches Advisory Committee
+      - Arts Commission
+      - Parks and Recreation Commission
+      - Police and Fire Commission
     deep_fetch: true
     permits:
       platform: etrakit

@@ -72,6 +72,15 @@ class DocxDownload(unittest.TestCase):
         log.assert_called_once()
         self.assertFalse(self.dest.with_suffix(".txt").exists())
 
+    def test_an_empty_200_is_marked_not_logged_and_not_fetched_again(self):
+        ok, _, log = self._download(b"", "text/html")
+        self.assertFalse(ok)
+        log.assert_not_called()
+        self.assertTrue(civic_utils.nofile_marker(self.dest).exists())
+        ok, get, _ = self._download(b"%PDF-1.4", "application/pdf")
+        self.assertFalse(ok)
+        get.assert_not_called()
+
     def test_a_zip_that_is_not_a_docx_still_fails(self):
         import io
         import zipfile

@@ -14,6 +14,24 @@ QUIET_OCT = "City of Solana Beach: no dated meeting document since 2026-10-03 (s
 QUIET_NOV = "City of Solana Beach: no dated meeting document since 2026-11-03 (scraper may be blocked or broken)"
 
 
+class LastRunWarnings(unittest.TestCase):
+    def test_names_the_latest_runs_failed_phases_only(self):
+        import json
+        import tempfile
+        log = ["[2026-12-02 01:00:01] [local] Starting civic pipeline (mode=local run=R1)",
+               "[2026-12-03 01:00:01] [local] Starting civic pipeline (mode=local run=R2)"]
+        rows = [{"run_id": "R1", "source": "orchestrator", "phase": "Old"},
+                {"run_id": "R2", "source": "orchestrator", "phase": "OCR scanned", "agency": ""},
+                {"run_id": "R2", "source": "orchestrator", "phase": "OCR scanned"},
+                {"run_id": "R2", "phase": "download", "agency": "oceanside"}]
+        with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False) as f:
+            f.write("\n".join(json.dumps(r) for r in rows) + "\nnot json\n")
+        self.assertEqual(pipeline_doctor.last_run_warnings(log, f.name), ("R2", ["OCR scanned"]))
+        self.assertEqual(pipeline_doctor.last_run_warnings(log, f.name, "R1"), ("R1", ["Old"]))
+        self.assertEqual(pipeline_doctor.last_run_warnings([], f.name), (None, []))
+        Path(f.name).unlink()
+
+
 class ReportFindings(unittest.TestCase):
     def test_loss_is_sent_and_backlog_is_not(self):
         diagnosis = {"findings": [QUIET_OCT, "3 structured record(s) have null date"],
