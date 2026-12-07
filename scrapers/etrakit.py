@@ -322,6 +322,8 @@ def _make_session(retry_500=True, tls_name=None):
         retry.status_forcelist = frozenset(http.RETRY_STATUSES) - {500}
     if tls_name:
         session.mount("https://", _TLSNameAdapter(tls_name, max_retries=retry))
+    else:
+        session.mount("https://", requests.adapters.HTTPAdapter(max_retries=retry))
     return session
 
 

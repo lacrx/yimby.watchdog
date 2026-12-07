@@ -8,8 +8,8 @@ timeout and almost none retried. One module, one policy:
 - A connect or read failure, a 429 or a 5xx is retried with backoff (0, 4, 8, 16 s), and a
   server's Retry-After is honoured, up to MAX_BACKOFF.
 - Every request has a timeout, even when the caller forgot one.
-- **Circuit breaker.** After BREAKER_FAILURES requests in a row to one host have used up
-  their retries, the next ones raise `HostDown` at once for the rest of the process. A host
+- **Circuit breaker.** After BREAKER_FAILURES requests in a row to one host have failed to
+  get any response (connection refused or reset, timeout, retries spent on 5xx), the next ones raise `HostDown` at once for the rest of the process. A host
   that refuses us should cost a minute, not the night, and it must still fail loudly:
   `HostDown` is a `requests.ConnectionError`, so existing handlers and the phase's exit code
   see it the same way.
@@ -97,7 +97,9 @@ class Session(requests.Session):
             # RetryError (retries spent on 5xx) is a ConnectionError subclass too.
             _record(host, ok=False)
             raise
-        _record(host, ok=resp.status_code < 500)
+        # Any response means the host answers. A 5xx that comes back is the caller's to judge:
+        # eTRAKiT answers 500 for a permit number that does not exist yet.
+        _record(host, ok=True)
         return resp
 
 

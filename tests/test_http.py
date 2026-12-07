@@ -82,6 +82,12 @@ class Resilience(unittest.TestCase):
         # HostDown is a ConnectionError, so every existing handler still catches it.
         self.assertTrue(issubclass(http.HostDown, requests.ConnectionError))
 
+    def test_a_returned_5xx_never_opens_the_breaker(self):
+        Handler.script = [500]  # eTRAKiT's answer for a permit that does not exist yet
+        for _ in range(http.BREAKER_FAILURES + 1):
+            self.assertEqual(http.get(self.url).status_code, 500)
+        self.assertFalse(http.host_is_down(self.url))
+
     def test_a_success_closes_the_breaker_count(self):
         Handler.script = ["reset"] * (http.RETRIES + 1) + [200]
         with self.assertRaises(requests.ConnectionError):
