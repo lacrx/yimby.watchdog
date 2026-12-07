@@ -36,6 +36,7 @@ from civic_utils import (all_docs_dirs, all_meetings_dirs, load_json, agency_dat
                          failure_entry, report_exception, report_failure,
                          _agency_from_path)
 from transforms.triage import predict_relevance, is_numeric_chunk, numeric_ratio
+from transforms.decision_gate import Gate
 from transforms.fact_check import check_record
 import config
 
@@ -1697,6 +1698,9 @@ def cmd_extract(args):
     use_triage = not getattr(args, "no_triage", False)
     if use_triage:
         print("  Triage enabled (rule-based substantive filter)")
+    gate = Gate() if use_triage else None
+    if gate and gate.mode != "off":
+        print(f"  Decision gate: {gate.mode} (threshold {gate.threshold})")
 
     doc_index = load_doc_index()
     failure_state = load_failure_state()
@@ -1814,6 +1818,13 @@ def cmd_extract(args):
                     if not extract:
                         triage_skipped += 1
                         print(f"  Triage skip (p={prob:.3f})")
+                        i += 1
+                        continue
+                    agency_slug = sf.parent.parent.name if sf.parent.name == "documents" else ""
+                    gate_skip, gate_p = gate.decide(text, sf.name, agency=agency_slug)
+                    if gate_skip:
+                        triage_skipped += 1
+                        print(f"  Decision-gate skip (p={gate_p:.3f})")
                         i += 1
                         continue
 
@@ -2053,7 +2064,8 @@ def cmd_extract(args):
 
     triage_msg = f", {triage_skipped} triage-skipped" if triage_skipped else ""
     fail_skip_msg = f", {failure_skipped} auto-skipped (repeated failures)" if failure_skipped else ""
-    print(f"\nDone. {success} extracted, {failed} failed, {skipped} permanently skipped{fail_skip_msg}{triage_msg}.")
+    gate_msg = gate.summary() if gate else ""
+    print(f"\nDone. {success} extracted, {failed} failed, {skipped} permanently skipped{fail_skip_msg}{triage_msg}{gate_msg}.")
 
     if rate_limited:
         sys.exit(2)
