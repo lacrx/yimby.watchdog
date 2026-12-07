@@ -9,9 +9,17 @@ substantive from procedural best of eight models tried (AUC 0.868) and was the
 most stable when the question was reworded. Report:
 https://reports.lacrx.com/2026-12-06-which-decision-model-to-use-gemini-decision-1.html
 
-The gate asks one topic-neutral question, "is there a substantive action?",
-because triage stays topic-neutral by design; housing interpretation belongs
-in yimby.analysis.
+The gate asks one topic-neutral question: would extraction find anything it
+looks for (votes, housing items, dollar amounts, legal issues, officials'
+positions)? Triage stays topic-neutral by design; housing interpretation
+belongs in yimby.analysis. On 330 extracted documents (2026-12-06) this
+question scored AUC 0.918 against what extraction found, where v1's "is there
+a substantive action?" scored 0.843. Report:
+https://reports.lacrx.com/2026-12-06-where-decision-models-pay-off.html
+
+Only documents of up to 12,000 characters, which the model reads in full, are
+scored or skipped. Longer ones are always extracted: from a sample the model
+misses a buried housing item in an EIR appendix or a traffic study.
 
 Modes, from DECISION_GATE in .env or the environment:
   off      no calls
@@ -22,13 +30,13 @@ The gate fails open: no key, a timeout or a bad response means extract as
 before. It can only remove work, never block it.
 
 Every score is appended to data/pipeline/decision-gate.jsonl, keyed by a hash
-of the text, so a document is scored once and the shadow log can be compared
-with extraction results later.
+of the text and the question version, so a document is scored once per
+question. scripts/gate_report.py compares the log with extraction results.
 
-Before switching to enforce: a skipped document gets no skip marker, so it stays
-in the queue (re-checked from the cache at no cost) and a changed threshold can
-revisit it. pipeline_doctor's _count_remaining does not know about the gate yet,
-so it would count those documents as backlog.
+A skipped document gets no skip marker, so it stays in the queue (re-checked
+from the cache at no cost) and a changed threshold can revisit it. The doctor
+and --tally read the same cache through cached_skip(), so in enforce mode they
+count it as a skip, not backlog, without calling the API.
 """
 
 import hashlib
@@ -42,29 +50,37 @@ from civic_utils import DATA_DIR, report_exception, run_id
 
 ENDPOINT = "https://openrouter.ai/api/v1/systemone"
 MODEL = "google/gemini-decision-1"
-# 0.15 kept 99 of 100 housing documents and 57 of 60 other substantive ones in
-# the 2026-12-06 sample, and skipped 27 of 100 procedural ones. Raise it only
-# after the shadow log shows what a higher cut would have lost.
-DEFAULT_THRESHOLD = 0.15
+# Backfill of 9,929 extracted documents (2026-12-06), short ones only: 0.1
+# skipped 784 of 1,664 empty, lost 0 of 769 housing and 50 of 2,421 other
+# useful. 0.15 lost 2 housing and 96 useful. Change it only after
+# scripts/gate_report.py shows what the new cut would lose.
+DEFAULT_THRESHOLD = 0.1
 MAX_STATE_CHARS = 12000
+# Only a document the model read in full can be skipped. On longer ones it sees a
+# sample and misses buried items: at 0.15 the backfill would have lost 36 housing
+# documents over 60,000 characters (EIR appendices, traffic studies).
+MAX_SKIP_CHARS = MAX_STATE_CHARS
 TIMEOUT_S = 30
 # After this many failures in a row the gate stops calling for the rest of the run, so an
 # OpenRouter outage costs a few timeouts, not 30 seconds on every document.
 MAX_CONSECUTIVE_FAILURES = 3
 LOG_PATH = DATA_DIR / "pipeline" / "decision-gate.jsonl"
 
+# Bump QUESTION_ID whenever the wording changes: cached scores are per question.
+QUESTION_ID = "worth-v2"
 QUESTION = {
-    "substantive": {
+    "worth": {
         "type": "noul",  # System One's wire name for a yes/no question
         "instructions": (
-            "Does this local-government meeting document record or propose a substantive "
-            "action (a vote, hearing, ordinance, contract, permit, budget or policy decision), "
-            "as opposed to being purely procedural or administrative?"
+            "A watchdog extracts these from local-government meeting documents: votes "
+            "taken, housing or land-use items, spending and contracts with dollar amounts, "
+            "legal issues, and positions taken by named officials. Would extracting this "
+            "document find at least one of those?"
         ),
         "criteria": {
-            "true": "Contains at least one substantive item",
-            "false": "Only procedural content such as roll call, closed-session notice, "
-                     "minutes approval, ceremonial items",
+            "true": "At least one vote, housing item, dollar amount, legal issue or "
+                    "official's position",
+            "false": "Nothing of that kind: boilerplate, notices, cover pages, procedure only",
         },
     }
 }
@@ -105,13 +121,14 @@ def load_cache(path=None):
             rec = json.loads(line)
         except ValueError:
             continue
-        if rec.get("model") == MODEL and isinstance(rec.get("p"), (int, float)):
+        if (rec.get("model") == MODEL and rec.get("q") == QUESTION_ID
+                and isinstance(rec.get("p"), (int, float))):
             cache[rec["key"]] = rec["p"]
     return cache
 
 
 def score(text, agency="", session=None):
-    """Probability that the document is substantive, or None if the call failed."""
+    """Probability that extraction would find something, or None if the call failed."""
     key = os.environ.get("OPENROUTER_API_KEY", "").strip()
     if not key:
         return None
@@ -122,7 +139,7 @@ def score(text, agency="", session=None):
             ENDPOINT, json=body, timeout=TIMEOUT_S,
             headers={"Authorization": f"Bearer {key}"})
         r.raise_for_status()
-        p = r.json()["answers"]["substantive"]["noul"]
+        p = r.json()["answers"]["worth"]["noul"]
         return float(p) if 0.0 <= float(p) <= 1.0 else None
     except Exception as e:  # fail open: any error means extract as before
         report_exception(e, phase="decision_gate")
@@ -140,7 +157,7 @@ class Gate:
         self.calls = self.failures = self.skipped = self.streak = 0
 
     def decide(self, text, source_name, agency=""):
-        if self.mode == "off":
+        if self.mode == "off" or len(text) > MAX_SKIP_CHARS:
             return False, None
         k = text_key(text)
         p = self.cache.get(k)
@@ -156,11 +173,20 @@ class Gate:
             self.streak = 0
             self.cache[k] = p
             self._log({"key": k, "source": source_name, "agency": agency, "p": round(p, 4),
-                       "model": MODEL, "run_id": run_id()})
-        skip = self.mode == "enforce" and p < self.threshold
+                       "model": MODEL, "q": QUESTION_ID, "run_id": run_id()})
+        skip = self._skips(text, p)
         if skip:
             self.skipped += 1
         return skip, p
+
+    def cached_skip(self, text):
+        """Would decide() skip this text, from the cache alone? Never calls the API,
+        so the doctor and --tally can count gate skips for free."""
+        return self._skips(text, self.cache.get(text_key(text)))
+
+    def _skips(self, text, p):
+        return (self.mode == "enforce" and p is not None and p < self.threshold
+                and len(text) <= MAX_SKIP_CHARS)
 
     def _log(self, rec):
         try:
