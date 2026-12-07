@@ -1,5 +1,6 @@
 """One broken scraper is one GlitchTip issue, whatever URL or status it failed on."""
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -135,6 +136,60 @@ class ErrorTracking(unittest.TestCase):
         if rel is None:
             self.skipTest("no .git here")
         self.assertRegex(rel, r"^[0-9a-f]{12}$")
+
+
+class TestRunsStayLocal(unittest.TestCase):
+    """A mocked failure in a unit test must never reach GlitchTip as a production event."""
+
+    REPO = Path(__file__).resolve().parent.parent
+    REPORT = "import civic_utils\nprint('TRACKING', civic_utils.ERROR_TRACKING)\n"
+
+    def setUp(self):
+        try:
+            import sentry_sdk  # noqa: F401
+        except ImportError:
+            self.skipTest("sentry-sdk not installed")
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+
+    def tracking(self, *args):
+        """ERROR_TRACKING as a fresh interpreter, started with `args` and a DSN, sees it."""
+        env = dict(os.environ, SENTRY_DSN="http://k@127.0.0.1:9/3", PYTHONPATH=str(self.REPO))
+        out = subprocess.run([sys.executable, *args], cwd=self.tmp, env=env,
+                             capture_output=True, text=True, timeout=60)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        found = [line for line in out.stdout.splitlines() if line.startswith("TRACKING ")]
+        self.assertEqual(len(found), 1, out.stdout + out.stderr)
+        return found[0].split()[1] == "True"
+
+    def test_off_under_python_m_unittest(self):
+        (self.tmp / "test_probe.py").write_text(
+            "import unittest\n" + self.REPORT +
+            "class T(unittest.TestCase):\n    def test_ok(self):\n        pass\n")
+        self.assertFalse(self.tracking("-m", "unittest", "test_probe"))
+
+    def test_off_under_python_m_pytest(self):
+        # A stand-in package, so this does not need pytest installed.
+        (self.tmp / "pytest").mkdir()
+        (self.tmp / "pytest" / "__init__.py").write_text("")
+        (self.tmp / "pytest" / "__main__.py").write_text(self.REPORT)
+        self.assertFalse(self.tracking("-m", "pytest"))
+
+    def test_off_under_the_pytest_command(self):
+        (self.tmp / "pytest").write_text(self.REPORT)
+        self.assertFalse(self.tracking(str(self.tmp / "pytest")))
+
+    def test_off_when_a_test_file_is_run_directly(self):
+        script = str(self.REPO / "tests" / "test_decision_gate.py")
+        self.assertFalse(self.tracking(
+            "-c", f"import sys\nsys.argv[0] = {script!r}\n" + self.REPORT))
+
+    def test_on_for_a_pipeline_process(self):
+        (self.tmp / "extract.py").write_text(self.REPORT)
+        self.assertTrue(self.tracking("-c", self.REPORT))
+        self.assertTrue(self.tracking(str(self.tmp / "extract.py")))
+        self.assertTrue(self.tracking("-m", "extract"))
 
 
 def capture_events(test, action):
