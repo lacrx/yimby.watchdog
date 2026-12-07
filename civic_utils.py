@@ -987,6 +987,38 @@ def failure_title(entry):
     return f"{who} {entry.get('phase') or '?'} failed{tail}"
 
 
+def agency_hosts(slug):
+    """Every outside host an agency's data comes from, from agencies.yaml: meetings, API,
+    permits and permit mirrors. Sorted; empty for an unknown slug or no slug."""
+    if not slug:
+        return []
+    try:
+        cfg = load_agencies(enabled_only=False).get(slug) or {}
+    except Exception:
+        return []
+    permits = cfg.get("permits") or {}
+    urls = [cfg.get("base_url"), cfg.get("api_base"), permits.get("base_url")]
+    urls += [m.get("base_url") for m in permits.get("mirrors") or [] if isinstance(m, dict)]
+    return sorted({urlparse(u).hostname for u in urls if u and urlparse(u).hostname})
+
+
+def blocking_tags(entry):
+    """Tags that tell the factory this failure stops data we want from arriving.
+
+    Any failure recorded against an agency is one: a meeting, document or permit of that
+    agency did not come in. The factory escalates such an issue as gordian when it repeats
+    on several days (factory/gordian.py), even after triage called it not-code, because a
+    site that refuses us every night is not going to resolve itself.
+    """
+    if not entry.get("agency"):
+        return {}
+    tags = {"blocks": "data"}
+    hosts = agency_hosts(entry["agency"])
+    if hosts:
+        tags["hosts"] = ",".join(hosts)[:200]
+    return tags
+
+
 def report_failure(entry, detail=None):
     """Send one failure to GlitchTip, without writing errors.jsonl. For a failure that has no
     place in the doctor's per-run file (an escribe-sweep between runs, an S3 sync)."""
@@ -997,6 +1029,8 @@ def report_failure(entry, detail=None):
 
         with sentry_sdk.new_scope() as scope:
             scope.fingerprint = failure_fingerprint(entry)
+            for key, value in blocking_tags(entry).items():
+                scope.set_tag(key, value)
             scope.set_tag("agency", entry.get("agency") or "-")
             scope.set_tag("phase", entry.get("phase") or "-")
             if entry.get("platform"):
