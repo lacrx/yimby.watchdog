@@ -29,10 +29,8 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
-
-import requests
-
 from civic_utils import agency_data_dir, download_pdf, extract_text, normalize_date
+from lib import http
 
 BASE = "https://records.ci.oceanside.ca.us"
 SEARCH_URL = f"{BASE}/custom/filebank/archive-search-details.asp"
@@ -168,7 +166,7 @@ def fetch(years, state):
     MEETINGS_DIR.mkdir(parents=True, exist_ok=True)
     today = date.today()
     start = date(today.year - (years - 1), 1, 1)
-    session = requests.Session()
+    session = http.session()
     session.headers["User-Agent"] = UA
     index = legistar_index()
     doc_names = {p.name for p in DOCS_DIR.iterdir()}

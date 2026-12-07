@@ -17,8 +17,9 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
-import requests
 import yaml
+
+from lib import http
 
 
 def _resolve_bin(name):
@@ -353,7 +354,7 @@ def _try_browser_bypass(url, dest_path):
     if _cf_bypass_dead or domain in _cf_dead_domains or time.time() < _cf_busy_until:
         return False
     try:
-        from lib.cf_bypass import CloudflareSession, BrowserBusy
+        from lib.cf_bypass import BrowserBusy, CloudflareSession
     except ImportError:
         _bypass_fail(domain, "playwright not importable", fatal=True)
         return False
@@ -367,7 +368,7 @@ def _try_browser_bypass(url, dest_path):
         """Returns (status, content, challenged); status None on network error."""
         ua = _cf_session.user_agent or BROWSER_UA  # cf_clearance is bound to the UA
         try:
-            resp = requests.get(url, timeout=60, cookies=cookies,
+            resp = http.get(url, timeout=60, cookies=cookies,
                                 headers={"User-Agent": ua}, allow_redirects=True,
                                 verify=False)
         except Exception:
@@ -474,7 +475,7 @@ def download_pdf(url, dest_path, headers=None, verify=True):
     if headers:
         hdrs.update(headers)
     try:
-        resp = requests.get(url, timeout=60, headers=hdrs, allow_redirects=True,
+        resp = http.get(url, timeout=60, headers=hdrs, allow_redirects=True,
                             verify=verify)
         resp.raise_for_status()
         if _save_pdf(resp.content, dest_path):
@@ -987,6 +988,40 @@ def failure_title(entry):
     return f"{who} {entry.get('phase') or '?'} failed{tail}"
 
 
+def agency_hosts(slug):
+    """Every outside host an agency's data comes from, from agencies.yaml: meetings, API,
+    permits and permit mirrors. Sorted; empty for an unknown slug or no slug."""
+    if not slug:
+        return []
+    # Called while reporting a failure: a malformed agencies.yaml must cost the tags, not the
+    # report.
+    try:
+        cfg = load_agencies(enabled_only=False).get(slug) or {}
+        permits = cfg.get("permits") or {}
+        urls = [cfg.get("base_url"), cfg.get("api_base"), permits.get("base_url")]
+        urls += [m.get("base_url") for m in permits.get("mirrors") or [] if isinstance(m, dict)]
+        return sorted({urlparse(u).hostname for u in urls if isinstance(u, str) and urlparse(u).hostname})
+    except Exception:
+        return []
+
+
+def blocking_tags(entry):
+    """Tags that tell the factory this failure stops data we want from arriving.
+
+    Any failure recorded against an agency is one: a meeting, document or permit of that
+    agency did not come in. The factory escalates such an issue as gordian when it repeats
+    on several days (factory/gordian.py), even after triage called it not-code, because a
+    site that refuses us every night is not going to resolve itself.
+    """
+    if not entry.get("agency"):
+        return {}
+    tags = {"blocks": "data"}
+    hosts = agency_hosts(entry["agency"])
+    if hosts:
+        tags["hosts"] = ",".join(hosts)[:200]
+    return tags
+
+
 def report_failure(entry, detail=None):
     """Send one failure to GlitchTip, without writing errors.jsonl. For a failure that has no
     place in the doctor's per-run file (an escribe-sweep between runs, an S3 sync)."""
@@ -997,6 +1032,8 @@ def report_failure(entry, detail=None):
 
         with sentry_sdk.new_scope() as scope:
             scope.fingerprint = failure_fingerprint(entry)
+            for key, value in blocking_tags(entry).items():
+                scope.set_tag(key, value)
             scope.set_tag("agency", entry.get("agency") or "-")
             scope.set_tag("phase", entry.get("phase") or "-")
             if entry.get("platform"):

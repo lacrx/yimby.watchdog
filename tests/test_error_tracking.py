@@ -58,6 +58,18 @@ class ErrorTracking(unittest.TestCase):
             self.assertEqual(e["fingerprint"], ["agency_failed", "del_mar", "download"])
             self.assertEqual(e["tags"]["agency"], "del_mar")
 
+    def test_an_agency_failure_is_tagged_as_blocking_data_with_its_hosts(self):
+        events = capture_events(self, lambda: civic_utils.log_failure(
+            "oceanside", "City of Oceanside fetch", rc=1))
+        tags = events[0]["tags"]
+        self.assertEqual(tags["blocks"], "data")
+        self.assertIn("oceanside.legistar.com", tags["hosts"].split(","))
+        self.assertIn("crw.cityofoceanside.com", tags["hosts"].split(","))
+
+    def test_a_pipeline_phase_failure_does_not_claim_to_block_data(self):
+        events = capture_events(self, lambda: civic_utils.log_failure("", "Meeting merge", rc=1))
+        self.assertNotIn("blocks", events[0]["tags"])
+
     def test_detail_goes_to_glitchtip_not_errors_jsonl(self):
         events = capture_events(self, lambda: civic_utils.log_failure(
             "", "Meeting merge", rc=1, detail="x" * 9000 + "TypeError: unhashable"))

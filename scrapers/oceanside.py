@@ -31,8 +31,8 @@ from urllib.parse import urljoin
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
+from lib import http
 
-import requests
 from bs4 import BeautifulSoup
 import civic_utils
 from civic_utils import (agency_data_dir, rebuild_doc_index, log_discovery,
@@ -131,7 +131,7 @@ def fetch_calendar_page(year=None, session=None):
         year = datetime.now().year
     url = f"{BASE_URL}/Calendar.aspx?From=RSS&Mode={year}"
     if session is None:
-        session = requests.Session()
+        session = http.session()
         session.headers.update({
             "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) yimby-watchdog/1.0"
         })
@@ -196,7 +196,7 @@ def parse_meetings(html):
 
 def fetch_meeting_detail(detail_url):
     """Get agenda items and attachment links from a meeting detail page."""
-    resp = requests.get(detail_url, timeout=30, headers={
+    resp = http.get(detail_url, timeout=30, headers={
         "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) yimby-watchdog/1.0"
     })
     resp.raise_for_status()
@@ -228,7 +228,7 @@ def fetch_meeting_detail(detail_url):
 
 def fetch_legislation_attachments(legislation_url):
     """Get staff report and other attachment PDFs from a legislation detail page."""
-    resp = requests.get(legislation_url, timeout=30, headers={
+    resp = http.get(legislation_url, timeout=30, headers={
         "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) yimby-watchdog/1.0"
     })
     resp.raise_for_status()
@@ -249,7 +249,7 @@ def download_pdf(url, dest_path):
     if dest_path.exists() and dest_path.stat().st_size > 0:
         return True
     try:
-        resp = requests.get(url, timeout=60, headers={
+        resp = http.get(url, timeout=60, headers={
             "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) yimby-watchdog/1.0"
         }, allow_redirects=True)
         resp.raise_for_status()

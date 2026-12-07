@@ -1186,6 +1186,10 @@ def report_findings(diagnosis, dry_run=False):
                 scope.fingerprint = finding_fingerprint(item)
                 scope.set_tag("phase", "doctor")
                 scope.set_tag("severity", alert_triage.severity(item))
+                if alert_triage.severity(item) == "loss":
+                    # Data we want is not arriving: the factory escalates it as gordian when
+                    # it repeats on several days (civic_utils.blocking_tags).
+                    scope.set_tag("blocks", "data")
                 scope.set_tag("run_id", civic_utils.run_id())
                 scope.set_context("failure", {
                     "finding": item[:500],

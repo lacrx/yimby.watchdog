@@ -28,8 +28,8 @@ urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
+from lib import http
 
-import requests
 from bs4 import BeautifulSoup
 
 from civic_utils import (
@@ -79,7 +79,7 @@ def extract_escribe_docs(meeting_data):
 
 def fetch_escribe_meetings(cutoff_date, escribe_bodies, deep=False):
     """Fetch meetings from eScribe API. Returns list of (meeting_meta, docs) tuples."""
-    session = requests.Session()
+    session = http.session()
     session.verify = False
     session.headers.update({
         "User-Agent": USER_AGENT,
@@ -260,7 +260,7 @@ def fetch_drupal_meetings(base_url, cutoff_date, drupal_pages):
 
         print(f"  Fetching {page_key} ({path})...")
         try:
-            resp = requests.get(url, timeout=30, headers={"User-Agent": USER_AGENT})
+            resp = http.get(url, timeout=30, headers={"User-Agent": USER_AGENT})
             resp.raise_for_status()
         except Exception as e:
             print(f"    Failed: {e}")

@@ -26,8 +26,8 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
+from lib import http
 
-import requests
 
 from civic_utils import load_agencies, agency_data_dir
 
@@ -40,14 +40,8 @@ CANONICAL_FIELDS = [
 
 
 def _make_session():
-    session = requests.Session()
+    session = http.session()
     session.headers["User-Agent"] = UA
-    retry_adapter = requests.adapters.HTTPAdapter(
-        max_retries=requests.packages.urllib3.util.retry.Retry(
-            total=3, backoff_factor=2, status_forcelist=[429, 500, 502, 503]
-        )
-    )
-    session.mount("https://", retry_adapter)
     return session
 
 

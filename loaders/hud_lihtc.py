@@ -23,10 +23,9 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-import requests
-
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
+from lib import http
 
 DATA_DIR = REPO_ROOT / "data"
 REFERENCE_DIR = DATA_DIR / "reference"
@@ -53,7 +52,7 @@ LIHTC_FIELDS = [
 def download_lihtc():
     """Download LIHTC CSV from HUD, filter to SD County, save locally."""
     print("Downloading LIHTC database from HUD...", flush=True)
-    resp = requests.get(LIHTC_ZIP_URL, timeout=120, headers={
+    resp = http.get(LIHTC_ZIP_URL, timeout=120, headers={
         "User-Agent": "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0",
         "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
     })

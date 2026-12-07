@@ -24,6 +24,7 @@ from urllib.parse import urljoin
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
+from lib import http
 
 import requests
 from bs4 import BeautifulSoup
@@ -57,7 +58,7 @@ BODY_CODES = {
 def fetch_meeting_list(base_url, page=0):
     """Fetch one page of the meetings listing (newest first)."""
     url = base_url + "/" + (f"?page={page}" if page else "")
-    resp = requests.get(url, timeout=30, headers={"User-Agent": USER_AGENT})
+    resp = http.get(url, timeout=30, headers={"User-Agent": USER_AGENT})
     resp.raise_for_status()
     return resp.text
 
@@ -147,7 +148,7 @@ def parse_meeting_list(html, base_url, cutoff_date):
 
 def fetch_meeting_documents(meeting_url):
     """Fetch meeting detail page and extract document links."""
-    resp = requests.get(meeting_url, timeout=30,
+    resp = http.get(meeting_url, timeout=30,
                         headers={"User-Agent": USER_AGENT})
     resp.raise_for_status()
 

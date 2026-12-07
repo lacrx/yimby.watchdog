@@ -28,6 +28,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
+from lib import http
 
 import requests
 from bs4 import BeautifulSoup
@@ -92,7 +93,7 @@ def save_state(state):
 
 def fetch_board_agenda_page():
     """Fetch the NCTD board agenda page."""
-    resp = requests.get(BOARD_AGENDA_URL, timeout=30, headers={
+    resp = http.get(BOARD_AGENDA_URL, timeout=30, headers={
         "User-Agent": "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0"
     })
     resp.raise_for_status()
@@ -216,7 +217,7 @@ def fetch_media_pdfs(since_days):
     after = (datetime.now() - timedelta(days=since_days)).strftime("%Y-%m-%dT00:00:00")
     rows = []
     for page in range(1, 6):
-        resp = requests.get(MEDIA_API_URL, timeout=30, headers={"User-Agent": UA}, params={
+        resp = http.get(MEDIA_API_URL, timeout=30, headers={"User-Agent": UA}, params={
             "mime_type": "application/pdf", "after": after, "per_page": 100,
             "page": page, "_fields": "date,source_url",
         })

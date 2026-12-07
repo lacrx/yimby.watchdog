@@ -27,6 +27,7 @@ urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
+from lib import http
 
 import requests
 from bs4 import BeautifulSoup
@@ -59,30 +60,12 @@ def _setup_dirs(slug):
 
 
 def create_session():
-    session = requests.Session()
+    session = http.session()
     session.verify = False
     session.headers.update({
         "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) yimby-watchdog/1.0",
         "Content-Type": "application/json",
     })
-    # eScribe drops a request every so often: Coronado's PastMeetings POST read
-    # timed out on 2026-11-14 and took the whole agency's fetch down with a
-    # traceback (rc=1), while the same URL answered fine minutes later. POST is
-    # in allowed_methods because every eScribe endpoint we call is a read-only
-    # query that happens to use POST, so a retry has no side effect.
-    retry = urllib3.util.retry.Retry(
-        total=3,
-        connect=3,
-        read=3,
-        status=3,
-        backoff_factor=2,  # 0s, 2s, 4s between attempts
-        status_forcelist=(429, 500, 502, 503, 504),
-        allowed_methods=frozenset(["GET", "POST"]),
-        raise_on_status=False,
-    )
-    adapter = requests.adapters.HTTPAdapter(max_retries=retry)
-    session.mount("https://", adapter)
-    session.mount("http://", adapter)
     return session
 
 

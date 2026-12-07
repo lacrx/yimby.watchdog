@@ -41,6 +41,7 @@ class ReportFindings(unittest.TestCase):
         e = events[0]
         self.assertTrue(e["message"].startswith("doctor: City of Solana Beach"))
         self.assertEqual(e["tags"]["severity"], "loss")
+        self.assertEqual(e["tags"]["blocks"], "data")  # the factory's gordian signal
         self.assertEqual(e["contexts"]["failure"]["finding"], QUIET_OCT)
         self.assertIn("unnoticed", e["contexts"]["failure"]["why"])
 

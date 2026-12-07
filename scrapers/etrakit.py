@@ -31,6 +31,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
+from lib import http
 
 import requests
 from bs4 import BeautifulSoup
@@ -314,17 +315,15 @@ def _make_session(retry_500=True, tls_name=None):
 
     `tls_name` is a host entry's `tls_name` from agencies.yaml; see _TLSNameAdapter.
     """
-    session = requests.Session()
+    session = http.session()
     session.headers["User-Agent"] = UA
-    statuses = [429, 500, 502, 503] if retry_500 else [429, 502, 503]
-    retry = requests.packages.urllib3.util.retry.Retry(
-        total=3, backoff_factor=2, status_forcelist=statuses
-    )
+    retry = http.retry_policy()
+    if not retry_500:
+        retry.status_forcelist = frozenset(http.RETRY_STATUSES) - {500}
     if tls_name:
-        adapter = _TLSNameAdapter(tls_name, max_retries=retry)
+        session.mount("https://", _TLSNameAdapter(tls_name, max_retries=retry))
     else:
-        adapter = requests.adapters.HTTPAdapter(max_retries=retry)
-    session.mount("https://", adapter)
+        session.mount("https://", requests.adapters.HTTPAdapter(max_retries=retry))
     return session
 
 
