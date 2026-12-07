@@ -46,6 +46,18 @@ if ENV_FILE.exists():
             k, v = line.split("=", 1)
             os.environ.setdefault(k.strip(), v.strip().strip("\"'"))
 
+def _is_test_run():
+    """True when this process was started by unittest or pytest, or is a file in tests/."""
+    spec = getattr(sys.modules.get("__main__"), "__spec__", None)
+    if spec and spec.name.split(".")[0] in ("unittest", "pytest"):
+        return True
+    script = Path(sys.argv[0] if sys.argv else "")
+    if script.name in ("pytest", "py.test"):
+        return True
+    tests_dir = Path(__file__).resolve().parent / "tests"
+    return script.suffix == ".py" and tests_dir in script.resolve().parents
+
+
 def _init_error_tracking():
     """Send errors to the factory's GlitchTip (github.com/lacrx/factory) when SENTRY_DSN is
     set, from .env or the environment. Every pipeline script imports this module, so this
@@ -53,9 +65,11 @@ def _init_error_tracking():
 
     Scraped page text can land in an exception message, and the factory treats every event
     as untrusted. Locals are not sent, because a frame can hold a whole downloaded page.
+
+    Off in test runs: .env holds the real DSN, and a mocked failure is not a production one.
     """
     dsn = os.environ.get("SENTRY_DSN", "").strip()
-    if not dsn:
+    if not dsn or _is_test_run():
         return False
     # The SDK prints a setup checklist hint to stderr on every start, once per cron run.
     os.environ.setdefault("SENTRY_AGENT_HINTS", "0")
