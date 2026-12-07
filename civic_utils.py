@@ -17,8 +17,9 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
-import requests
 import yaml
+
+from lib import http
 
 
 def _resolve_bin(name):
@@ -353,7 +354,7 @@ def _try_browser_bypass(url, dest_path):
     if _cf_bypass_dead or domain in _cf_dead_domains or time.time() < _cf_busy_until:
         return False
     try:
-        from lib.cf_bypass import CloudflareSession, BrowserBusy
+        from lib.cf_bypass import BrowserBusy, CloudflareSession
     except ImportError:
         _bypass_fail(domain, "playwright not importable", fatal=True)
         return False
@@ -367,7 +368,7 @@ def _try_browser_bypass(url, dest_path):
         """Returns (status, content, challenged); status None on network error."""
         ua = _cf_session.user_agent or BROWSER_UA  # cf_clearance is bound to the UA
         try:
-            resp = requests.get(url, timeout=60, cookies=cookies,
+            resp = http.get(url, timeout=60, cookies=cookies,
                                 headers={"User-Agent": ua}, allow_redirects=True,
                                 verify=False)
         except Exception:
@@ -474,7 +475,7 @@ def download_pdf(url, dest_path, headers=None, verify=True):
     if headers:
         hdrs.update(headers)
     try:
-        resp = requests.get(url, timeout=60, headers=hdrs, allow_redirects=True,
+        resp = http.get(url, timeout=60, headers=hdrs, allow_redirects=True,
                             verify=verify)
         resp.raise_for_status()
         if _save_pdf(resp.content, dest_path):

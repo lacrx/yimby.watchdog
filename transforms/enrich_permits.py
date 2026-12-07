@@ -28,12 +28,10 @@ from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
-import requests
-
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
-
-from civic_utils import load_agencies, agency_data_dir
+from civic_utils import agency_data_dir, load_agencies
+from lib import http
 
 DATA_DIR = REPO_ROOT / "data"
 REFERENCE_DIR = DATA_DIR / "reference"
@@ -216,7 +214,7 @@ def enrich_year(year, cache, session, refresh=False):
 def cmd_enrich(args):
     """Enrich permits with GIS zoning data."""
     cache = load_apn_cache()
-    session = requests.Session()
+    session = http.session()
     session.headers["User-Agent"] = UA
 
     now = datetime.now()

@@ -25,6 +25,7 @@ from xml.etree import ElementTree
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
+from lib import http
 
 import requests
 from bs4 import BeautifulSoup
@@ -85,7 +86,7 @@ def meeting_id_from_link(link):
 
 def fetch_rss(base_url, view_id, mode="agendas"):
     url = f"{base_url}/ViewPublisherRSS.php?view_id={view_id}&mode={mode}"
-    resp = requests.get(url, timeout=30, headers={"User-Agent": USER_AGENT})
+    resp = http.get(url, timeout=30, headers={"User-Agent": USER_AGENT})
     resp.raise_for_status()
     return resp.text
 
@@ -132,7 +133,7 @@ def fetch_viewpublisher_html(base_url, view_id, cutoff_date=None):
     end = datetime.now().strftime("%Y-%m-%d")
     url = f"{base_url}/ViewPublisher.php?view_id={view_id}&clip_id=0&range=custom&start_date={start}&end_date={end}"
 
-    resp = requests.get(url, timeout=120, headers={"User-Agent": USER_AGENT})
+    resp = http.get(url, timeout=120, headers={"User-Agent": USER_AGENT})
     resp.raise_for_status()
     soup = BeautifulSoup(resp.text, "lxml")
 
@@ -237,7 +238,7 @@ def _session():
     DocView.aspx and itself forever, so redirect hops must carry cookies."""
     global _SESSION
     if _SESSION is None:
-        _SESSION = requests.Session()
+        _SESSION = http.session()
         _SESSION.headers["User-Agent"] = USER_AGENT
     return _SESSION
 
@@ -776,7 +777,7 @@ def cmd_fetch(args):
                 if dest.exists():
                     continue
                 try:
-                    r = requests.get(pdf_info["url"], timeout=60, headers={"User-Agent": USER_AGENT})
+                    r = http.get(pdf_info["url"], timeout=60, headers={"User-Agent": USER_AGENT})
                     r.raise_for_status()
                     agenda_text = BeautifulSoup(r.text, "lxml").get_text("\n", strip=True)
                 except Exception as e:

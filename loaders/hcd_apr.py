@@ -26,12 +26,11 @@ import time
 from collections import Counter, defaultdict
 from pathlib import Path
 
-import requests
-
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 # Imported for its side effect: it starts GlitchTip, so a crash here is reported.
 import civic_utils  # noqa: E402,F401
+from lib import http
 
 DATA_DIR = REPO_ROOT / "data"
 REFERENCE_DIR = DATA_DIR / "reference"
@@ -87,7 +86,7 @@ FLOAT_FIELDS = {"latitude", "longitude"}
 def download_apr():
     """Download APR Table A CSV, filter to Oceanside, save locally."""
     print("Downloading APR Table A from data.ca.gov...", flush=True)
-    resp = requests.get(APR_CSV_URL, timeout=120, headers={
+    resp = http.get(APR_CSV_URL, timeout=120, headers={
         "User-Agent": UA,
         "Accept": "text/csv,*/*",
     })
@@ -273,7 +272,7 @@ def enrich_downtown():
     unique_apns = list(dict.fromkeys(r["apn"] for r in need_apn_lookup))
     print(f"  {len(records)} records: {cached} cached, {len(unique_apns)} APNs to query, {len(need_latlon_lookup)} lat/lon fallback", flush=True)
 
-    session = requests.Session()
+    session = http.session()
     session.headers["User-Agent"] = UA
 
     # Pass 2: APN → parcel centroid → zone identify

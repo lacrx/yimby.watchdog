@@ -33,6 +33,7 @@ from oceanside import (
     download_pdf, extract_text, BASE_URL,
 )
 from civic_utils import agency_data_dir
+from lib import http
 
 DATA_DIR = agency_data_dir("oceanside")
 DOC_DIR = DATA_DIR / "documents"
@@ -103,7 +104,6 @@ def match_attachment(attachments, file_slug):
 
 def get_attachment_url(mid, fname):
     """Find download URL for a specific attachment via Legistar."""
-    import requests
     from bs4 import BeautifulSoup
 
     meeting_json = MEETINGS_DIR / mid / "meeting.json"
@@ -141,7 +141,7 @@ def get_attachment_url(mid, fname):
         detail_url = mj.get("detail_url", "")
         if detail_url:
             try:
-                resp = requests.get(detail_url, timeout=30,
+                resp = http.get(detail_url, timeout=30,
                     headers={"User-Agent": "Mozilla/5.0 yimby-watchdog/1.0"})
                 if resp.status_code == 200:
                     soup = BeautifulSoup(resp.text, "lxml")

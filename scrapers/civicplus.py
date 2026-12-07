@@ -24,8 +24,8 @@ from urllib.parse import urljoin
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
+from lib import http
 
-import requests
 from bs4 import BeautifulSoup
 
 from civic_utils import (
@@ -45,7 +45,7 @@ def fetch_agenda_page(base_url, start_date, end_date):
         "startDate": start_date.strftime("%m/%d/%Y"),
         "endDate": end_date.strftime("%m/%d/%Y"),
     }
-    resp = requests.get(url, params=params, timeout=30,
+    resp = http.get(url, params=params, timeout=30,
                         headers={"User-Agent": USER_AGENT})
     resp.raise_for_status()
     return resp.text

@@ -18,6 +18,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
+from lib import http
 
 import requests
 from bs4 import BeautifulSoup
@@ -120,7 +121,7 @@ def cmd_fetch(args):
 
     print(f"Fetching Lemon Grove meetings (cutoff {cutoff.strftime('%Y-%m-%d')})...")
 
-    session = requests.Session()
+    session = http.session()
     session.headers.update({"User-Agent": BROWSER_UA})
 
     events = []

@@ -24,8 +24,8 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
+from lib import http
 
-import requests
 
 from civic_utils import (
     download_pdf, extract_text, save_json, load_json,
@@ -44,7 +44,7 @@ FILE_TYPE_AGENDA_PACKET = 4
 
 def api_get(api_base, endpoint, params=None):
     url = f"{api_base}{endpoint}"
-    resp = requests.get(url, params=params, timeout=30, headers=HEADERS)
+    resp = http.get(url, params=params, timeout=30, headers=HEADERS)
     resp.raise_for_status()
     return resp.json()
 
@@ -70,7 +70,7 @@ def download_event_file(api_base, file_id, file_type, dest_path):
         return True
     url = f"{api_base}/Events/GetEventFileStream(fileId={file_id},fileType={file_type})"
     try:
-        resp = requests.get(url, timeout=60, headers={"User-Agent": USER_AGENT})
+        resp = http.get(url, timeout=60, headers={"User-Agent": USER_AGENT})
         resp.raise_for_status()
         if b"%PDF" in resp.content[:10]:
             dest_path.write_bytes(resp.content)
@@ -86,7 +86,7 @@ def probe_api(api_base):
     for ep in endpoints:
         url = f"{api_base}{ep}"
         try:
-            resp = requests.get(url, timeout=10, headers=HEADERS)
+            resp = http.get(url, timeout=10, headers=HEADERS)
             if resp.status_code == 200 and resp.text.strip():
                 return True, ep, resp.status_code
             print(f"  {ep}: HTTP {resp.status_code}")

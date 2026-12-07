@@ -20,6 +20,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
+from lib import http
 
 import requests
 
@@ -62,7 +63,7 @@ def fetch_agenda(year, month):
     apart from "no data".
     """
     url = f"{API_BASE}/{year}/{month}"
-    resp = requests.get(url, timeout=30, headers={
+    resp = http.get(url, timeout=30, headers={
         "User-Agent": "Mozilla/5.0 yimby-watchdog/1.0",
     })
     if resp.status_code == 404:

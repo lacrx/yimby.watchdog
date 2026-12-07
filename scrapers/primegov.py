@@ -20,8 +20,8 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
+from lib import http
 
-import requests
 
 from civic_utils import (
     download_pdf, extract_text, save_json, load_json,
@@ -41,7 +41,7 @@ def _setup_dirs(slug):
 
 
 def create_session():
-    session = requests.Session()
+    session = http.session()
     session.headers.update({
         "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) yimby-watchdog/1.0",
         "Accept": "application/json",

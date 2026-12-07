@@ -19,8 +19,8 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
+from lib import http
 
-import requests
 
 from civic_utils import (
     extract_text, save_json, load_json,
@@ -42,7 +42,7 @@ DECADE_RE = re.compile(r'(\d{4})-(\d{4})')
 class LaserficheClient:
     def __init__(self, repo, browse_id=None):
         self.repo = repo
-        self.session = requests.Session()
+        self.session = http.session()
         self.session.headers["User-Agent"] = USER_AGENT
         self.api_headers = {
             "Content-Type": "application/json; charset=utf-8",

@@ -29,9 +29,9 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
+from lib import http
 
 import feedparser
-import requests
 from civic_utils import DATA_DIR, claude_p_command
 import config
 
@@ -169,7 +169,7 @@ def fetch_web_pages(state):
     items = []
     for page in WEB_PAGES:
         try:
-            resp = requests.get(page["url"], timeout=30, headers={"User-Agent": USER_AGENT})
+            resp = http.get(page["url"], timeout=30, headers={"User-Agent": USER_AGENT})
             if resp.status_code != 200:
                 continue
 

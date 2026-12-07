@@ -20,8 +20,8 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
+from lib import http
 
-import requests
 
 from civic_utils import download_pdf, extract_text, save_json, load_json, agency_data_dir, rebuild_doc_index, log_discovery
 
@@ -59,7 +59,7 @@ def fetch_events(body_id, min_year):
         f"&$orderby=EventDate desc"
         f"&$top=200"
     )
-    resp = requests.get(url, timeout=30, headers={
+    resp = http.get(url, timeout=30, headers={
         "User-Agent": "Mozilla/5.0 yimby-watchdog/1.0",
         "Accept": "application/json",
     })

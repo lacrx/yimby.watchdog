@@ -23,8 +23,8 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
+from lib import http
 
-import requests
 from bs4 import BeautifulSoup, Comment
 
 from civic_utils import (
@@ -35,7 +35,7 @@ from civic_utils import (
 )
 
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-SESSION = requests.Session()
+SESSION = http.session()
 SESSION.headers.update({"User-Agent": UA})
 
 

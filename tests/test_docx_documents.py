@@ -45,7 +45,7 @@ class DocxDownload(unittest.TestCase):
     def _download(self, body, ctype):
         resp = mock.Mock(status_code=200, content=body, headers={"Content-Type": ctype})
         resp.raise_for_status = mock.Mock()
-        with mock.patch.object(civic_utils.requests, "get", return_value=resp) as get, \
+        with mock.patch.object(civic_utils.http, "get", return_value=resp) as get, \
                 mock.patch.object(civic_utils, "log_failure") as log, \
                 mock.patch.object(civic_utils, "save_failure_fixture", return_value=None):
             ok = civic_utils.download_pdf("https://x/ViewFile/Agenda/_09172026-3922", self.dest)
