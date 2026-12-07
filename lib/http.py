@@ -5,12 +5,16 @@ scraper died on the first refused request, with no retry. Most scrapers built th
 `requests.Session()` or called `requests.get` bare, so each one had its own idea of a
 timeout and almost none retried. One module, one policy:
 
-- A connect or read failure, a 429 or a 5xx is retried with backoff (0, 4, 8, 16 s), and a
-  server's Retry-After is honoured, up to MAX_BACKOFF.
+- A connect failure, a dropped connection, a 429 or a 5xx is retried with backoff (0, 4,
+  8 s); a read timeout is retried once, since a stalled host usually stays stalled and
+  callers pass long read timeouts. A server's Retry-After is honoured up to MAX_BACKOFF, never longer.
 - Every request has a timeout, even when the caller forgot one.
-- **Circuit breaker.** After BREAKER_FAILURES requests in a row to one host have failed to
-  get any response (connection refused or reset, timeout, retries spent on 5xx), the next ones raise `HostDown` at once for the rest of the process. A host
-  that refuses us should cost a minute, not the night, and it must still fail loudly:
+- **Circuit breaker.** A request fails for the breaker when it gets no response (refused,
+  reset, timeout) or its retries are spent on a status the session retries. After
+  BREAKER_FAILURES such requests in a row to one host, or HOST_BUDGET seconds spent on
+  them, the next ones raise `HostDown` at once for the rest of the process. That bounds a
+  dead host to about HOST_BUDGET plus one request, inside the pipeline's 30-minute phase
+  limit. A host that refuses us should cost minutes, not the night, and it must fail loudly:
   `HostDown` is a `requests.ConnectionError`, so existing handlers and the phase's exit code
   see it the same way.
 
@@ -18,18 +22,22 @@ timeout and almost none retried. One module, one policy:
 and `requests.Session()`.
 """
 import threading
+import time
 from urllib.parse import urlsplit
 
 import requests
 from requests.adapters import HTTPAdapter
+from urllib3.exceptions import MaxRetryError, ReadTimeoutError
 from urllib3.util.retry import Retry
 
 DEFAULT_TIMEOUT = (15, 60)  # connect, read
-RETRIES = 4
-BACKOFF = 2  # urllib3: no sleep before the first retry, then 4, 8, 16 s
-MAX_BACKOFF = 120
+RETRIES = 3
+READ_TIMEOUT_RETRIES = 1
+BACKOFF = 2  # urllib3: no sleep before the first retry, then 4, 8 s
+MAX_BACKOFF = 60
 RETRY_STATUSES = (429, 500, 502, 503, 504)
 BREAKER_FAILURES = 3
+HOST_BUDGET = 600  # seconds of failed requests in a row before a host is given up
 USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) yimby-watchdog/1.0"
 
 
@@ -37,8 +45,9 @@ class HostDown(requests.ConnectionError):
     """The breaker for this host is open: earlier requests used up their retries."""
 
 
+_clock = time.monotonic  # tests replace it
 _lock = threading.Lock()
-_failures = {}  # host -> requests in a row that ended in a connection-level failure
+_failures = {}  # host -> (failed requests in a row, seconds they took)
 
 
 def _host(url):
@@ -47,7 +56,8 @@ def _host(url):
 
 def host_is_down(url):
     with _lock:
-        return _failures.get(_host(url), 0) >= BREAKER_FAILURES
+        count, spent = _failures.get(_host(url), (0, 0.0))
+        return count >= BREAKER_FAILURES or spent >= HOST_BUDGET
 
 
 def reset_breakers():
@@ -56,17 +66,34 @@ def reset_breakers():
         _failures.clear()
 
 
-def _record(host, ok):
+def _record(host, ok, seconds=0.0):
     with _lock:
         if ok:
             _failures.pop(host, None)
         else:
-            _failures[host] = _failures.get(host, 0) + 1
+            count, spent = _failures.get(host, (0, 0.0))
+            _failures[host] = (count + 1, spent + seconds)
+
+
+class _Retry(Retry):
+    """urllib3 sleeps the raw Retry-After (an hour, if a server says so); cap it."""
+
+    def get_retry_after(self, response):
+        after = super().get_retry_after(response)
+        return None if after is None else min(after, MAX_BACKOFF)
+
+    def increment(self, method=None, url=None, response=None, error=None, _pool=None, _stacktrace=None):
+        # urllib3 counts a reset and a read timeout alike as `read`. A reset is cheap and often
+        # passes; a timeout costs the caller's whole read timeout each time.
+        if isinstance(error, ReadTimeoutError) and sum(
+                isinstance(h.error, ReadTimeoutError) for h in self.history) >= READ_TIMEOUT_RETRIES:
+            raise MaxRetryError(_pool, url, error) from error
+        return super().increment(method, url, response, error, _pool, _stacktrace)
 
 
 def retry_policy():
-    return Retry(
-        total=RETRIES, connect=RETRIES, read=RETRIES - 1, status=RETRIES,
+    return _Retry(
+        total=RETRIES, connect=RETRIES, read=RETRIES, status=RETRIES,
         backoff_factor=BACKOFF, backoff_max=MAX_BACKOFF,
         status_forcelist=RETRY_STATUSES, allowed_methods=None,  # every call here is a read
         respect_retry_after_header=True,
@@ -91,15 +118,18 @@ class Session(requests.Session):
             raise HostDown(f"{host}: {BREAKER_FAILURES} requests in a row failed after retries; "
                            "not trying it again in this run")
         kwargs.setdefault("timeout", DEFAULT_TIMEOUT)
+        start = _clock()
         try:
             resp = super().request(method, url, *args, **kwargs)
         except (requests.ConnectionError, requests.Timeout):
-            # RetryError (retries spent on 5xx) is a ConnectionError subclass too.
-            _record(host, ok=False)
+            _record(host, ok=False, seconds=_clock() - start)
             raise
-        # Any response means the host answers. A 5xx that comes back is the caller's to judge:
-        # eTRAKiT answers 500 for a permit number that does not exist yet.
-        _record(host, ok=True)
+        # A status this session retries, still there after the retries, is a host that is not
+        # serving. One it does not retry is the caller's to judge: eTRAKiT's scanner drops 500
+        # from its list because 500 means a permit number that does not exist yet.
+        retry = getattr(self.get_adapter(url), "max_retries", None)
+        failed = resp.status_code in (getattr(retry, "status_forcelist", None) or ())
+        _record(host, ok=not failed, seconds=_clock() - start)
         return resp
 
 

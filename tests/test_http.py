@@ -19,6 +19,7 @@ except ImportError:  # requests missing in a bare checkout; CI installs it
 class Handler(BaseHTTPRequestHandler):
     script = []  # status codes to return in order; "reset" drops the connection
     hits = 0
+    retry_after = "0"
 
     def do_GET(self):
         cls = type(self)
@@ -30,7 +31,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         self.send_response(step)
         if step == 429:
-            self.send_header("Retry-After", "0")
+            self.send_header("Retry-After", type(self).retry_after)
         self.send_header("Content-Length", "2")
         self.end_headers()
         self.wfile.write(b"ok")
@@ -43,6 +44,7 @@ class Handler(BaseHTTPRequestHandler):
 class Resilience(unittest.TestCase):
     def setUp(self):
         Handler.hits = 0
+        Handler.retry_after = "0"
         self.server = HTTPServer(("127.0.0.1", 0), Handler)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.url = f"http://127.0.0.1:{self.server.server_port}/x"
@@ -82,11 +84,56 @@ class Resilience(unittest.TestCase):
         # HostDown is a ConnectionError, so every existing handler still catches it.
         self.assertTrue(issubclass(http.HostDown, requests.ConnectionError))
 
-    def test_a_returned_5xx_never_opens_the_breaker(self):
-        Handler.script = [500]  # eTRAKiT's answer for a permit that does not exist yet
+    def test_a_5xx_that_outlasts_the_retries_opens_the_breaker(self):
+        Handler.script = [503]
+        for _ in range(http.BREAKER_FAILURES):
+            self.assertEqual(http.get(self.url).status_code, 503)
+        self.assertTrue(http.host_is_down(self.url))
+
+    def test_a_status_the_caller_does_not_retry_never_opens_the_breaker(self):
+        # eTRAKiT's scanner: 500 is a permit number that does not exist yet.
+        Handler.script = [500]
+        s = http.session()
+        retry = http.retry_policy()
+        retry.status_forcelist = frozenset(http.RETRY_STATUSES) - {500}
+        s.mount("http://", requests.adapters.HTTPAdapter(max_retries=retry))
         for _ in range(http.BREAKER_FAILURES + 1):
-            self.assertEqual(http.get(self.url).status_code, 500)
+            self.assertEqual(s.get(self.url).status_code, 500)
+        self.assertEqual(Handler.hits, http.BREAKER_FAILURES + 1)
         self.assertFalse(http.host_is_down(self.url))
+
+    def test_retry_after_is_capped(self):
+        Handler.script = [429, 200]
+        Handler.retry_after = "99999"
+        with mock.patch("urllib3.util.retry.time.sleep") as sleep:
+            self.assertEqual(http.get(self.url).status_code, 200)
+        self.assertEqual(max(c.args[0] for c in sleep.call_args_list), http.MAX_BACKOFF)
+
+    def test_slow_failures_spend_the_host_budget(self):
+        Handler.script = ["reset"]
+        with mock.patch.object(http, "_clock", side_effect=[0, http.HOST_BUDGET]), \
+                self.assertRaises(requests.ConnectionError):
+            http.get(self.url)
+        self.assertTrue(http.host_is_down(self.url))
+
+    def test_a_read_timeout_is_retried_once(self):
+        # A host that accepts and never answers: the caller's read timeout, twice, then done.
+        listener = socket.socket()
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(8)
+        self.addCleanup(listener.close)
+        url = f"http://127.0.0.1:{listener.getsockname()[1]}/"
+        with self.assertRaises(requests.ConnectionError):
+            http.get(url, timeout=(1, 0.3))
+        attempts = 0
+        listener.settimeout(0.1)
+        try:
+            while True:
+                listener.accept()[0].close()
+                attempts += 1
+        except OSError:
+            pass
+        self.assertEqual(attempts, 1 + http.READ_TIMEOUT_RETRIES)
 
     def test_a_success_closes_the_breaker_count(self):
         Handler.script = ["reset"] * (http.RETRIES + 1) + [200]

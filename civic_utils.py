@@ -993,14 +993,16 @@ def agency_hosts(slug):
     permits and permit mirrors. Sorted; empty for an unknown slug or no slug."""
     if not slug:
         return []
+    # Called while reporting a failure: a malformed agencies.yaml must cost the tags, not the
+    # report.
     try:
         cfg = load_agencies(enabled_only=False).get(slug) or {}
+        permits = cfg.get("permits") or {}
+        urls = [cfg.get("base_url"), cfg.get("api_base"), permits.get("base_url")]
+        urls += [m.get("base_url") for m in permits.get("mirrors") or [] if isinstance(m, dict)]
+        return sorted({urlparse(u).hostname for u in urls if isinstance(u, str) and urlparse(u).hostname})
     except Exception:
         return []
-    permits = cfg.get("permits") or {}
-    urls = [cfg.get("base_url"), cfg.get("api_base"), permits.get("base_url")]
-    urls += [m.get("base_url") for m in permits.get("mirrors") or [] if isinstance(m, dict)]
-    return sorted({urlparse(u).hostname for u in urls if u and urlparse(u).hostname})
 
 
 def blocking_tags(entry):
