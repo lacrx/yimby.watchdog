@@ -814,6 +814,7 @@ def cmd_tally(args):
     from collections import defaultdict
 
     tally_all = getattr(args, "tally_all", False)
+    gate = Gate()  # cache-only use below: no API calls from --tally
     agencies_cfg = load_agencies(enabled_only=True)
     doc_index = load_doc_index()
 
@@ -875,7 +876,7 @@ def cmd_tally(args):
             continue
 
         extract, _ = predict_relevance(text, sf.name)
-        if not extract:
+        if not extract or gate.cached_skip(text):
             agency_tally[agency]["triage_skip"] += 1
             continue
 

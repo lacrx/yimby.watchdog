@@ -23,7 +23,7 @@ def response(p):
     r.raise_for_status.return_value = None
     # Shape of a real OpenRouter /api/v1/systemone reply, captured 2026-12-06.
     r.json.return_value = {"model": "google/gemini-decision-1-20261111",
-                           "answers": {"substantive": {"type": "noul", "noul": p,
+                           "answers": {"worth": {"type": "noul", "noul": p,
                                                        "confidence": 0.9}},
                            "usage": {"input_tokens": 180, "output_tokens": 0}}
     return r
@@ -89,6 +89,30 @@ class Gate(unittest.TestCase):
             self.gate("shadow").decide("same text", "a.txt")
             self.assertEqual(post.call_count, 1)
 
+    def test_long_text_is_never_skipped(self):
+        g = self.gate("enforce")
+        with mock.patch.object(decision_gate.requests, "post") as post:
+            self.assertEqual(g.decide("x" * (decision_gate.MAX_SKIP_CHARS + 1), "a.txt"),
+                             (False, None))
+            post.assert_not_called()
+
+    def test_old_question_scores_are_not_reused(self):
+        self.log.write_text(json.dumps({"key": decision_gate.text_key("t"), "p": 0.01,
+                                        "model": decision_gate.MODEL,
+                                        "q": "substantive-v1"}) + "\n")
+        with mock.patch.object(decision_gate.requests, "post", return_value=response(0.7)) as post:
+            self.assertEqual(self.gate("enforce").decide("t", "a.txt"), (False, 0.7))
+            post.assert_called_once()
+
+    def test_cached_skip_reads_cache_only(self):
+        with mock.patch.object(decision_gate.requests, "post", return_value=response(0.05)):
+            self.gate("shadow").decide("low", "a.txt")
+        with mock.patch.object(decision_gate.requests, "post") as post:
+            self.assertTrue(self.gate("enforce").cached_skip("low"))
+            self.assertFalse(self.gate("enforce").cached_skip("never scored"))
+            self.assertFalse(self.gate("shadow").cached_skip("low"))
+            post.assert_not_called()
+
     def test_off_makes_no_call(self):
         with mock.patch.object(decision_gate.requests, "post") as post:
             self.assertEqual(self.gate("off").decide("x", "a.txt"), (False, None))
@@ -98,6 +122,19 @@ class Gate(unittest.TestCase):
         text = "a" * 50000
         self.assertLess(len(decision_gate.sample(text)), decision_gate.MAX_STATE_CHARS + 100)
         self.assertEqual(decision_gate.sample("short"), "short")
+
+
+class Report(unittest.TestCase):
+    def test_label_and_table(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+        import gate_report
+        self.assertEqual(gate_report.label({"votes": [], "housing_items": [1]}), "housing")
+        self.assertEqual(gate_report.label({"fiscal_items": [1]}), "useful")
+        self.assertEqual(gate_report.label({"votes": []}), "empty")
+        rows = [("empty", 0.02), ("empty", 0.4), ("useful", 0.1), ("housing", 0.9)]
+        r = gate_report.table(rows, thresholds=(0.15,))[0]
+        self.assertEqual((r["empty_skipped"], r["useful_lost"], r["housing_lost"]), (1, 1, 0))
+        self.assertEqual(r["n_empty"], 2)
 
 
 if __name__ == "__main__":

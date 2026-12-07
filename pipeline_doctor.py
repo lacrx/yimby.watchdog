@@ -47,6 +47,10 @@ try:
     from transforms.extract_structured import has_skip_marker as _has_skip_marker
 except ImportError:
     _has_skip_marker = None
+try:
+    from transforms.decision_gate import Gate as _Gate
+except ImportError:
+    _Gate = None
 # scripts/ is not a package, so it goes on the path the same way its own modules do it.
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 try:
@@ -248,6 +252,8 @@ def _load_doc_dates(slug):
 def _count_remaining():
     """Return (remaining, triage_skipped_count)."""
     triage_skipped = 0
+    # Cache-only: in enforce mode a low logged score is a skip, not backlog.
+    gate = _Gate() if _Gate is not None and predict_relevance is not None else None
     extracted = set(f.stem for f in STRUCTURED_DIR.glob("*.json"))
     remaining = []
     for slug, cfg in load_agencies().items():
@@ -272,7 +278,10 @@ def _count_remaining():
                     continue
             if predict_relevance is not None:
                 try:
-                    extract, _prob = predict_relevance(f.read_text(errors="replace"), f.name)
+                    text = f.read_text(errors="replace")
+                    extract, _prob = predict_relevance(text, f.name)
+                    if extract and gate is not None and gate.cached_skip(text):
+                        extract = False
                 except OSError:
                     extract = True
                 if not extract:
