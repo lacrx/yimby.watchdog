@@ -333,7 +333,7 @@ def _make_session(retry_500=True, tls_name=None):
 # host at start-up rather than trusting one URL:
 #   - the hosts are `permits.base_url`, then each `permits.mirrors` entry, in order;
 #   - a host is used only if it returns our newest stored permit with the same type
-#     and applied date (or, if that permit was edited, one of the next five newest). That rejects a host that is down, fails TLS, or serves a
+#     and applied date. That rejects a host that is down, fails TLS, or serves a
 #     different or older database. etrakit.oceansideca.org is that last case: it
 #     answers, and it is a separate copy missing everything after BLDG26-1706;
 #   - using anything but the first host goes to errors.jsonl and GlitchTip as an
@@ -355,10 +355,7 @@ def _reference_permit(agency):
         rows = [r for r in read_jsonl(path) if r.get("type") and r.get("applied")
                 and re.fullmatch(r"[A-Z]+\d\d-\d+", r.get("permit_no", ""))]
         if rows:
-            rows.sort(key=lambda r: int(r["permit_no"].rsplit("-", 1)[1]), reverse=True)
-            # The newest permit is the one most likely to have been edited since we
-            # stored it, so carry a few older ones for _probe to fall back on.
-            return dict(rows[0], others=rows[1:6])
+            return max(rows, key=lambda r: int(r["permit_no"].rsplit("-", 1)[1]))
     return None
 
 
@@ -375,15 +372,6 @@ def _probe(session, base_url, ref):
     if got is None:
         return f"does not have {ref['permit_no']}, our newest permit (an older copy)"
     if (got["type"], got["applied"]) != (ref["type"], ref["applied"]):
-        # The host has our newest permit but disagrees on it. A just-filed permit can
-        # be reclassified or re-dated, so accept if any older stored permit matches.
-        for other in ref.get("others") or []:
-            try:
-                theirs = fetch_permit(session, base_url, other["permit_no"])
-            except Exception as exc:
-                return f"{type(exc).__name__}: {exc}"[:200]
-            if theirs and (theirs["type"], theirs["applied"]) == (other["type"], other["applied"]):
-                return None
         return (f"{ref['permit_no']} is a different permit there "
                 f"({got['type']}, {got['applied']}): a separate database")
     return None

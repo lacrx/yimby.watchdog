@@ -92,41 +92,6 @@ class TestConnect(unittest.TestCase):
         self.assertEqual(url, "https://copy.example/eTRAKiT")
         self.assertEqual(logged.call_count, 1)
 
-    def _probe_with(self, hosts_permits):
-        ref = dict(REF, others=[dict(REF, permit_no="BLDG26-1847"),
-                                dict(REF, permit_no="BLDG26-1846")])
-
-        def fetch(session, base_url, permit_no, enrich=False):
-            return hosts_permits.get(permit_no)
-
-        with mock.patch.object(etrakit, "fetch_permit", side_effect=fetch):
-            return etrakit._probe(None, "https://h", ref)
-
-    def test_edited_newest_permit_does_not_reject_live_host(self):
-        self.assertIsNone(self._probe_with({
-            "BLDG26-1848": dict(REF, type="PME", applied="12/7/2026"),
-            "BLDG26-1847": dict(REF, permit_no="BLDG26-1847"),
-        }))
-
-    def test_host_disagreeing_on_every_reference_is_rejected(self):
-        self.assertIsNotNone(self._probe_with({
-            "BLDG26-1848": dict(REF, type="PME"),
-            "BLDG26-1847": dict(REF, type="OTHER"),
-            "BLDG26-1846": None,
-        }))
-
-    def test_reference_carries_older_permits(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            pdir = Path(tmp) / "permits"
-            pdir.mkdir()
-            rows = [dict(REF, permit_no=f"BLDG26-{n:04d}") for n in range(1840, 1849)]
-            (pdir / "etrakit-permits-2026.jsonl").write_text(
-                "".join(json.dumps(r) + "\n" for r in rows))
-            with mock.patch.object(etrakit, "agency_data_dir", return_value=Path(tmp)):
-                ref = etrakit._reference_permit("x")
-        self.assertEqual(ref["permit_no"], "BLDG26-1848")
-        self.assertEqual(ref["others"][0]["permit_no"], "BLDG26-1847")
-
     def test_tls_name_verifies_against_the_stated_name(self):
         adapter = etrakit._make_session(tls_name="crw.example").get_adapter("https://x/")
         kw = adapter.poolmanager.connection_pool_kw
