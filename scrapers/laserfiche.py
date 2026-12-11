@@ -91,12 +91,29 @@ class LaserficheClient:
         )
 
     def download_pdf(self, doc_id, dest_path):
+        """Save one document as a PDF. True when a PDF landed at dest_path.
+
+        Since about 2026-11-14 portal.laserfiche.com puts ElectronicFile.aspx behind a
+        Cloudflare challenge (403, cf-mitigated: challenge), while the JSON listing API
+        stays open. A challenged download goes to the shared browser bypass, the one
+        eScribe uses. Any download that still fails is logged, so it cannot go quiet the
+        way Vista and Poway did for weeks.
+        """
         url = f"{PORTAL_BASE}/ElectronicFile.aspx?docid={doc_id}&repo={self.repo}"
-        r = self.session.get(url, timeout=120)
-        if r.status_code != 200 or b"%PDF" not in r.content[:10]:
-            return False
-        dest_path.write_bytes(r.content)
-        return True
+        try:
+            r = self.session.get(url, timeout=120)
+            status, challenged = r.status_code, "cf-mitigated" in r.headers or r.status_code in (403, 429, 503)
+            if status == 200 and b"%PDF" in r.content[:10]:
+                dest_path.write_bytes(r.content)
+                return True
+        except Exception as e:  # noqa: BLE001  a network error is a failed download, logged below
+            status, challenged = type(e).__name__, False
+        if challenged and civic_utils._try_browser_bypass(url, dest_path):
+            return True
+        civic_utils.log_failure(civic_utils._agency_from_path(dest_path), "laserfiche download",
+                                platform="laserfiche", url=url, status=status,
+                                msg="challenged; browser bypass failed" if challenged else "no PDF")
+        return False
 
 
 def extract_date(name, metadata=None):
