@@ -38,9 +38,18 @@ CONFIG = {
 
 @unittest.skipIf(etrakit is None, "requests/bs4 not installed")
 class TestConnect(unittest.TestCase):
+    def setUp(self):
+        self.marker = Path(tempfile.mkdtemp()) / "permits" / ".hosts-down"
+        p = mock.patch.object(etrakit, "_hosts_down_marker", return_value=self.marker)
+        p.start()
+        self.addCleanup(p.stop)
+
     def _run(self, answers):
         """answers: base_url -> what fetch_permit returns, or an exception to raise."""
+        self.probed = []
+
         def fetch(session, base_url, permit_no, enrich=False):
+            self.probed.append(base_url)
             got = answers[base_url]
             if isinstance(got, Exception):
                 raise got
@@ -76,6 +85,7 @@ class TestConnect(unittest.TestCase):
             "https://copy.example/eTRAKiT": dict(REF, type="COMMERCIAL"),
         })
         self.assertEqual(url, f"exit {etrakit.EXIT_REQUEST_ERRORS}")
+        self.marker.unlink()  # a fresh run, so the older copy is actually probed
         url, _ = self._run({
             "https://crw.example/etrakit3": etrakit.requests.exceptions.ConnectionError("x"),
             "https://origin.example/etrakit3": etrakit.requests.exceptions.ConnectionError("x"),
@@ -91,6 +101,22 @@ class TestConnect(unittest.TestCase):
         })
         self.assertEqual(url, "https://copy.example/eTRAKiT")
         self.assertEqual(logged.call_count, 1)
+
+    def test_all_hosts_down_skips_the_probe_for_the_rest_of_the_run(self):
+        down = etrakit.requests.exceptions.ConnectionError("x")
+        answers = {u: down for u in ("https://crw.example/etrakit3", "https://origin.example/etrakit3",
+                                     "https://copy.example/eTRAKiT")}
+        self.assertEqual(self._run(answers)[0], f"exit {etrakit.EXIT_REQUEST_ERRORS}")
+        self.assertTrue(self.marker.exists())
+        # The next command in the run exits the same way without probing anything.
+        self.assertEqual(self._run(answers)[0], f"exit {etrakit.EXIT_REQUEST_ERRORS}")
+        self.assertEqual(self.probed, [])
+        # Once the marker is older than the TTL, hosts are probed again, and a live one clears it.
+        import os
+        old = self.marker.stat().st_mtime - etrakit.HOSTS_DOWN_TTL - 1
+        os.utime(self.marker, (old, old))
+        self.assertEqual(self._run({"https://crw.example/etrakit3": dict(REF)})[0], "https://crw.example/etrakit3")
+        self.assertFalse(self.marker.exists())
 
     def test_tls_name_verifies_against_the_stated_name(self):
         adapter = etrakit._make_session(tls_name="crw.example").get_adapter("https://x/")

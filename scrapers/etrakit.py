@@ -377,8 +377,29 @@ def _probe(session, base_url, ref):
     return None
 
 
+# When no host qualifies, later eTRAKiT commands in the same run would each probe every
+# host again: about 5 minutes apiece, six times a run, while Oceanside was down from
+# 2026-12-08. The first command that finds every host down leaves this marker, and a
+# command started within HOSTS_DOWN_TTL exits at once with the same code, so the phase
+# still fails loudly. The next run (7 hours or more later) probes again.
+HOSTS_DOWN_TTL = 2 * 3600
+
+
+def _hosts_down_marker(agency):
+    return agency_data_dir(agency) / "permits" / ".hosts-down"
+
+
 def _connect(agency, permit_config, retry_500=True):
     """(session, base_url) for the first host that is the live database; else exit 1."""
+    marker = _hosts_down_marker(agency)
+    try:
+        age = time.time() - marker.stat().st_mtime
+    except OSError:
+        age = None
+    if age is not None and 0 <= age < HOSTS_DOWN_TTL:
+        _exit_on_request_errors(f"{agency}: every eTRAKiT host was down {int(age // 60)} min ago "
+                                f"({marker.read_text().strip()[:300]}); not probing again for "
+                                f"{HOSTS_DOWN_TTL // 3600} h. To probe now: rm {marker}")
     ref = _reference_permit(agency)
     rejected = []
     for base_url, tls_name in _hosts(permit_config):
@@ -394,10 +415,16 @@ def _connect(agency, permit_config, retry_500=True):
                 print(f"  HOST: using {base_url}; skipped {note}", flush=True)
                 log_failure(agency, "etrakit host", platform="etrakit",
                             error=f"using mirror {base_url}; skipped {note}"[:500])
+            marker.unlink(missing_ok=True)
             return session, base_url
         rejected.append((base_url, why))
-    _exit_on_request_errors(f"{agency}: no eTRAKiT host is the live database: " +
-                            "; ".join(f"{u}: {w}" for u, w in rejected))
+    why = "; ".join(f"{u}: {w}" for u, w in rejected)
+    try:
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text(why + "\n")
+    except OSError:
+        pass  # without the marker the next command probes again: slower, not wrong
+    _exit_on_request_errors(f"{agency}: no eTRAKiT host is the live database: {why}")
 
 
 # A scrape that stopped on request errors did not reach the frontier, so this

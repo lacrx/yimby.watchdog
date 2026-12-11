@@ -335,7 +335,8 @@ def _bypass_fail(domain, reason, fatal=False):
 
 def _bypass_ok(domain, tier):
     """A document came through: clear the cooldown and the domain's failure streak."""
-    _clear_escribe_cooldown()
+    if ESCRIBE_HOST in domain:  # Laserfiche also uses the bypass; its success says nothing of eScribe
+        _clear_escribe_cooldown()
     _cf_fail_counts.pop(domain, None)
     _cf_dead_domains.discard(domain)
     print(f"cf_bypass: OK {domain} ({tier})", flush=True)
