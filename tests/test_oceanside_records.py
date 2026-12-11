@@ -33,6 +33,21 @@ class RecordsTest(unittest.TestCase):
                          "osr-planning-commission-20251027")
 
 
+    def test_records_failure_is_its_own_phase(self):
+        """A records-site outage is logged under its own platform, not raised into the
+        Legistar fetch phase."""
+        from unittest import mock
+        import oceanside
+        boom = mock.Mock(side_effect=TimeoutError("timed out"))
+        with mock.patch.object(r, "fetch", boom), \
+                mock.patch.object(oceanside.civic_utils, "log_failure") as logged:
+            self.assertFalse(oceanside.fetch_records(1, {}))
+        agency, phase = logged.call_args.args
+        self.assertEqual((agency, phase), ("oceanside", "City of Oceanside records site fetch"))
+        self.assertEqual(logged.call_args.kwargs["platform"], "civica")
+        with mock.patch.object(r, "fetch"):
+            self.assertTrue(oceanside.fetch_records(1, {}))
+
     def test_meeting_date_from_title(self):
         self.assertEqual(r.meeting_date("PC Agenda | 09-25-23 PC Agenda", "2023-09-20"), "2023-09-25")
         self.assertEqual(r.meeting_date("PC Minutes | PC Minutes 11-21-22", "2023-01-09"), "2022-11-21")
