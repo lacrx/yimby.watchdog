@@ -600,14 +600,31 @@ def cmd_fetch(args):
     log_discovery("oceanside", meetings_found=len(meetings), meetings_new=len(meetings) - skipped)
 
     # Commissions left Legistar in 2025; their documents are on the records site.
-    # Runs after the Legistar state is saved, and a failure raises (the pipeline
-    # logs the phase error) rather than passing as a quiet night.
+    # Runs after the Legistar state is saved.
+    if fetch_records(len(years), state):
+        rebuild_doc_index("oceanside", state, DOCS_DIR)
+        save_state(state)
+    print(f"\nDone. Data stored in {DATA_DIR}")
+
+
+def fetch_records(years, state):
+    """Fetch commission documents from the records site. True when it ran.
+
+    A failure is logged as its own phase on its own platform, not raised. Raised, it
+    failed the whole fetch phase under the Legistar platform tag, and the factory held
+    a records-site outage behind a Granicus incident (2026-12-10).
+    """
     print("\nFetching commission documents from records.ci.oceanside.ca.us...")
     import oceanside_records
-    oceanside_records.fetch(len(years), state)
-    rebuild_doc_index("oceanside", state, DOCS_DIR)
-    save_state(state)
-    print(f"\nDone. Data stored in {DATA_DIR}")
+    try:
+        oceanside_records.fetch(years, state)
+        return True
+    except Exception as e:
+        print(f"ERROR: records site fetch failed: {e}")
+        civic_utils.log_failure("oceanside", "City of Oceanside records site fetch",
+                                platform="civica", url=oceanside_records.BASE,
+                                msg=f"{type(e).__name__}: {str(e)[:200]}")
+        return False
 
 
 def _get_summarizer(args):
