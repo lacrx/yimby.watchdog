@@ -40,7 +40,8 @@ LISTING_URL = f"{BASE_URL}/council"
 UUID_RE = re.compile(r'/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$', re.I)
 # Anchored: meeting detail URLs end at the slug. Document URLs append /<uuid>
 # and must not match (they created phantom "lg-agenda-pdf-*" meetings).
-DETAIL_RE = re.compile(r'/council/Detail/(\d{4})-(\d{2})-(\d{2})-(\d{4})-([^/?#]+)/?$')
+DETAIL_RE = re.compile(
+    r'/(?:council|default)/detail/(\d{4})-(\d{2})-(\d{2})-(\d{4})-([^/?#]+)/?$', re.I)
 
 
 def _setup_dirs():
@@ -112,6 +113,27 @@ def _guess_detail_url(session, body, dt):
     return None
 
 
+EMPTY_LISTING_MAX_DAYS = 45
+
+
+def _newest_stored_age_days(meetings_dir):
+    """Days since the newest stored meeting's date, or None if none stored."""
+    newest = None
+    for mdir in meetings_dir.iterdir():
+        meta = load_json(mdir / "meeting.json")
+        if not meta:
+            continue
+        try:
+            dt = datetime.strptime(meta["date"], "%m/%d/%Y")
+        except (KeyError, ValueError):
+            continue
+        if newest is None or dt > newest:
+            newest = dt
+    if newest is None:
+        return None
+    return (datetime.now() - newest).days
+
+
 def cmd_fetch(args):
     _, meetings_dir, docs_dir, state_file = _setup_dirs()
     state = load_json(state_file) or {"last_fetch": None, "meetings": {}}
@@ -125,10 +147,12 @@ def cmd_fetch(args):
     session.headers.update({"User-Agent": BROWSER_UA})
 
     events = []
+    listing_ok = False
     try:
         resp = session.get(LISTING_URL, timeout=30)
         resp.raise_for_status()
         events = _parse_listing(resp.text)
+        listing_ok = True
     except requests.RequestException as e:
         # HTTPError, Timeout, ConnectionError: fall through to rechecks of
         # stored meetings; the empty-listing failure is emitted at the end.
@@ -235,6 +259,13 @@ def cmd_fetch(args):
     log_discovery(SLUG, meetings_new=new_count, docs_new=doc_count)
     print(f"\nDone. {new_count} new meetings, {doc_count} documents extracted.")
     if not events:
+        # The listing is upcoming-only, so a loaded-but-empty page is normal
+        # in a gap between meetings (e.g. the holiday break). It is a failure
+        # only if the page did not load or we have been silent too long.
+        age = _newest_stored_age_days(meetings_dir)
+        if listing_ok and age is not None and age <= EMPTY_LISTING_MAX_DAYS:
+            print("  No upcoming meetings listed")
+            return
         print("ERROR: Lemon Grove: listing parsed 0 meetings")
         sys.exit(3)
 
