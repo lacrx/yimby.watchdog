@@ -87,6 +87,9 @@ data "aws_iam_policy_document" "deployer_permissions" {
       "arn:aws:s3:::stoside-*/*",
       "arn:aws:s3:::lacrx-pages",
       "arn:aws:s3:::lacrx-pages/*",
+      # reports.ncyimby.org (vault claude-brain/infra/ncyimby-reports)
+      "arn:aws:s3:::ncyimby-reports",
+      "arn:aws:s3:::ncyimby-reports/*",
     ]
   }
 
