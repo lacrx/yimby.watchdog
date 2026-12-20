@@ -69,6 +69,14 @@ class Reconcile(unittest.TestCase):
         self.assertEqual(reconcile_votes(clerk, [vote("Work plan", "approved 4-0", "item-22")]), [])
         self.assertEqual(clerk[0]["_heard"], "says 4-0")
 
+    def test_agreeing_pair_wins_over_a_stray_match(self):
+        # Seen in Oceanside 2026-06-17: "the item just before Item 22" (5-0) came first.
+        clerk = [vote("Item 22: Housing Commission work plan", "approved 4-1")]
+        extra = reconcile_votes(clerk, [vote("Unidentified item approved before Item 22", "approved 5-0"),
+                                        vote("Housing Commission work plan", "approved 4-1", "item-22")])
+        self.assertEqual(clerk[0]["_heard"], "agrees")
+        self.assertEqual([v["result"] for v in extra], ["approved 5-0"])
+
     def test_abstentions_heard_as_noes_agree(self):
         clerk = [vote("Approval of minutes", "approved 5-0-2", "item-3"),
                  vote("Item 4: Coastal permit", "approved 3-0-3", "item-4")]

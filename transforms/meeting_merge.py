@@ -434,28 +434,38 @@ def reconcile_votes(clerk, heard, has_minutes=None, disputes=True):
     time: it confirms the clerk's vote (`_heard: "agrees"`) or, when the counts
     differ, marks it (`_heard: "says 4-1"`). A heard vote the clerk did not
     record is kept, with `_unverified` reasons: "not in minutes" when the
-    meeting has minutes (`has_minutes`; default: any clerk vote), and any count that cannot be right (more votes than the
-    clerk recorded on any item that day, or "approved" on a losing count).
+    meeting has minutes (`has_minutes`; default: any clerk vote), and any
+    count that cannot be right (more votes than the clerk recorded on any
+    item that day, or "approved" on a losing count). Agreeing pairs are made
+    first, so a stray heard vote that names a neighbouring item ("the item
+    before Item 22") cannot take a clerk vote from the heard vote it agrees with.
     With `disputes=False` (clerk votes from packets and staff reports, which
     often reprint an advisory board's vote), only an agreeing count is a match.
     """
     # Absences lower a count, never raise it: the most the clerk recorded voting.
     seats = max((sum(t) for t in map(_tally, clerk) if t), default=0)
-    taken, extra = set(), []
-    for v in heard:
-        if not isinstance(v, dict):
-            continue
-        ht = _tally(v)
-        cands = [i for i, c in enumerate(clerk)
-                 if i not in taken and isinstance(c, dict) and _same_item(c, v)
-                 and (disputes or _counts_agree(c, ht, _tally(c)))]
-        # A main motion and its amendment share an item number: pair equal counts first.
-        match = next((i for i in cands if _tally(clerk[i]) == ht), cands[0] if cands else None)
-        if match is not None:
+    heard = [v for v in heard if isinstance(v, dict)]
+    taken, paired = set(), set()
+    for agreeing in (True, False):
+        if not agreeing and not disputes:
+            break
+        for j, v in enumerate(heard):
+            if j in paired:
+                continue
+            ht = _tally(v)
+            cands = [i for i, c in enumerate(clerk)
+                     if i not in taken and isinstance(c, dict) and _same_item(c, v)
+                     and _counts_agree(c, ht, _tally(c)) == agreeing]
+            # A main motion and its amendment share an item number: equal counts first.
+            match = next((i for i in cands if _tally(clerk[i]) == ht), cands[0] if cands else None)
+            if match is None:
+                continue
             taken.add(match)
-            c = clerk[match]
-            ct = _tally(c)
-            c["_heard"] = "agrees" if _counts_agree(c, ht, ct) else f"says {ht[0]}-{ht[1]}"
+            paired.add(j)
+            clerk[match]["_heard"] = "agrees" if agreeing else f"says {ht[0]}-{ht[1]}"
+    extra = []
+    for j, v in enumerate(heard):
+        if j in paired:
             continue
         reasons = list(v.get("_unverified") or [])
         minutes = bool(clerk) if has_minutes is None else has_minutes
