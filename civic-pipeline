@@ -419,6 +419,9 @@ while IFS='|' read -r SLUG NAME PLATFORM; do
             arcgis)
                 CMD=(python3 scrapers/arcgis_permits.py fetch --agency "$SLUG" --year "$YEAR")
                 ;;
+            sd_seshat)
+                CMD=(python3 scrapers/sd_permits.py fetch --agency "$SLUG" --year "$YEAR")
+                ;;
             *)
                 log "  $NAME: unknown permit platform '$PLATFORM', skipping."
                 break

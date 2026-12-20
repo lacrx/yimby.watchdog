@@ -341,12 +341,41 @@ agencies:
     platform: granicus
     base_url: https://sandiego.granicus.com
     view_id: 3
-    lookback_months: 2
+    # One Granicus view per body (measured 2026-12-20): 3 Council, 8 Planning
+    # Commission (to 2025-07), 11 Rules, 12 Land Use & Housing, 16 Budget & Finance
+    # (to 2013), 24/58 Audit, 47 Active Transportation & Infrastructure, 49 Economic
+    # Development, 51 Environment, 52 Public Safety, 53 Budget & Government
+    # Efficiency, 54 Budget Review, 64 Community & Neighborhood Services.
+    # Granicus gives the clips (video, captions); documents come from OnBase.
+    views: [3, 8, 11, 12, 16, 24, 47, 49, 51, 52, 53, 54, 58, 64]
+    onbase:
+      # scrapers/onbase.py: Council from 2009, committees from 2017-09. It backfills
+      # newest first inside max_seconds per run and resumes where it stopped.
+      sites: [211agendaonlinecouncil, 211agendaonlinecomm]
+      # The fetch phase is killed at 1800 s; this plus sd_planning's 300 s fits.
+      max_seconds: 1200
+      # Item attachments (staff reports, resolutions, slides) from this date on.
+      # A Council meeting has up to ~220 of them (2026-12-15: 221, 300 MB); all of
+      # them since 2009 would be ~250 GB and decades of extraction. Every meeting
+      # still gets its agenda, minutes and results summary.
+      attachments_since: 2020-01-01
+    history_start: 2009-01-01
+    # The Planning Commission is in neither OnBase nor (after 2025-07) Granicus:
+    # scrapers/sd_planning.py reads its sandiego.gov document lists.
+    planning_commission: true
+    # Newest first in the cold extraction queue: its history is ~10x any other
+    # agency's, so oldest first would sit on 2009 for years.
+    cold_order: newest
+    # OnBase item attachments (<mid>-p<publishId>-*) wait for the cold run; the
+    # hot run takes the agenda, minutes, summary and transcript.
+    cold_only: '^ob(cc|cm)-\d+-p\d+-'
     bodies: []
-    deep_fetch: false
+    deep_fetch: true
     enabled: true
-    # Extracted since 2026-12-19: its Granicus clips carry free captions
-    # (transforms/fetch_captions.py), the only spoken record we have for it.
+    permits:
+      platform: sd_seshat
+      # Development approvals, refreshed daily by the city's open data portal.
+      base_url: https://seshat.datasd.org/development_permits
 
   # ── East County / South County (WAF-sensitive or limited) ─────────
 
