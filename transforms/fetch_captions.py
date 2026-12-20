@@ -21,11 +21,17 @@ transcript is never touched, so Whisper output wins where both exist.
 is checked again once a day for RECHECK_DAYS after the meeting (hosts caption late),
 then left alone. An error is retried next run, up to MAX_ERRORS runs in a row.
 
+Some Granicus files are encoder noise, not speech: San Marcos 2008-09 and some cues of
+Encinitas and San Diego clips are runs like "&o&o&o" or DEL characters. clean() drops
+those cues, and a file with fewer than MIN_WORDS words left counts as no captions.
+`--audit` applies the same test to caption transcripts already on disk.
+
 Usage:
     python transforms/fetch_captions.py                 # all enabled agencies
     python transforms/fetch_captions.py --agency carlsbad --limit 20
     python transforms/fetch_captions.py --dry-run       # list what would be fetched
     python transforms/fetch_captions.py --max-seconds 1500
+    python transforms/fetch_captions.py --audit [--dry-run]  # re-check saved captions
 """
 
 import argparse
@@ -60,6 +66,9 @@ SWAGIT_RE = re.compile(r"^https?://[\w.-]+\.swagit\.com/videos/\d+", re.IGNORECA
 TRACK_RE = re.compile(r"<track\b[^>]*\bsrc=[\"']([^\"']+\.vtt[^\"']*)[\"']", re.IGNORECASE)
 TIME_RE = re.compile(r"(?:(\d+):)?(\d{1,2}):(\d{2})[.,](\d{3})")
 TAG_RE = re.compile(r"<[^>]+>")
+NOISE_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]|([^\s\d.]{1,4})\1{7,}")  # digits: 100000
+WORD_RE = re.compile(r"[A-Za-z']*[AEIOUYaeiouy][A-Za-z']*")
+MIN_WORDS = 20  # opening and adjourning to closed session is about 45
 
 
 class NoCaptions(Exception):
@@ -230,7 +239,7 @@ def fetch_youtube(url, session):
         raise RuntimeError("yt-dlp timed out")
     if out.returncode != 0:
         err = out.stderr.strip().splitlines()[-1:] or ["yt-dlp failed"]
-        if re.search(r"unavailable|private video|removed|does not exist", err[0], re.I):
+        if re.search(r"unavailable|not available|private video|removed|does not exist", err[0], re.I):
             raise NoCaptions(err[0][:200])
         raise RuntimeError(err[0][:300])
     track = pick_youtube_track(json.loads(out.stdout))
@@ -242,6 +251,50 @@ def fetch_youtube(url, session):
 
 
 FETCHERS = {"granicus": fetch_granicus, "swagit": fetch_swagit, "youtube": fetch_youtube}
+
+
+def clean(segments):
+    """Drop encoder-noise cues; [] when what is left is too little to be speech."""
+    kept = [s for s in segments if not NOISE_RE.search(s["text"])]
+    words = sum(len(WORD_RE.findall(s["text"])) for s in kept)
+    return kept if words >= MIN_WORDS else []
+
+
+def audit(state, dry_run=False):
+    """Re-clean caption transcripts on disk. Noise-only ones are removed, with any
+    extraction made from them, and marked none; mixed ones are rewritten."""
+    removed = rewritten = 0
+    for mid, entry in sorted(state.items()):
+        path = TRANSCRIPTS_DIR / f"{mid}-transcript.json"
+        if entry.get("status") != "ok" or not path.exists():
+            continue
+        segments = json.loads(path.read_text())
+        kept = clean(segments)
+        if len(kept) == len(segments):
+            continue
+        if kept:
+            rewritten += 1
+            print(f"  {mid}: dropped {len(segments) - len(kept)} of {len(segments)} noise cues")
+        else:
+            removed += 1
+            print(f"  {mid}: noise only, removed")
+        if dry_run:
+            continue
+        stale = DATA_DIR / "structured" / f"{mid}-transcript.json"
+        stale.unlink(missing_ok=True)  # extracted from noise; rebuilt from the clean text
+        if kept:
+            entry["chars"] = save_transcript(mid, kept)
+            entry["segments"] = len(kept)
+        else:
+            (TRANSCRIPTS_DIR / f"{mid}-transcript.txt").unlink(missing_ok=True)
+            path.unlink()
+            entry.update(status="none", reason="caption noise")
+            entry.pop("chars", None)
+            entry.pop("segments", None)
+    if not dry_run:
+        save_state(state)
+    print(f"Audit: {removed} removed, {rewritten} rewritten.")
+    return 0
 
 
 def save_transcript(mid, segments):
@@ -296,10 +349,13 @@ def main(argv=None):
     ap.add_argument("--limit", type=int, default=0, help="stop after this many fetch attempts")
     ap.add_argument("--max-seconds", type=int, default=0, help="stop starting fetches after this long")
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--audit", action="store_true", help="re-check saved caption transcripts")
     args = ap.parse_args(argv)
 
     today = datetime.now().date()
     state = load_state()
+    if args.audit:
+        return audit(state, args.dry_run)
     todo = [c for c in candidates(args.agency)
             if not has_transcript(c[1]) and due(state.get(c[1]), c[2], today)]
     if args.limit:
@@ -326,9 +382,12 @@ def main(argv=None):
         entry = {"checked": today.isoformat(), "kind": kind, "url": loc}
         previous = state.get(mid) or {}
         try:
-            segments = FETCHERS[kind](loc, session)
-            if not segments:
+            raw = FETCHERS[kind](loc, session)
+            if not raw:
                 raise NoCaptions("empty caption file")
+            segments = clean(raw)
+            if not segments:
+                raise NoCaptions("caption noise")
             chars = save_transcript(mid, segments)
             entry.update(status="ok", segments=len(segments), chars=chars)
             got += 1

@@ -65,5 +65,19 @@ class MatchMediaPackets(unittest.TestCase):
         self.assertEqual(nctd.match_media_packets(rows, media), {})
 
 
+class NestedYearTables(unittest.TestCase):
+    def test_past_year_table_inside_current_is_read_once(self):
+        # gonctd.com/boardagenda, December 2026: the 2026 table sits inside a 2027 cell.
+        html = """<table class="agenda-table"><caption>2027 Board and Committee Meetings</caption>
+          <tr><td>Date</td><td>Time</td><td>Meeting</td></tr>
+          <tr><td>January 21</td><td>10:00</td><td>Regular Board Meeting</td></tr>
+          <tr><td colspan="3"><table class="agenda-table"><caption>2026 Board and Committee Meetings</caption>
+            <tr><td>October 22</td><td>10:00</td><td>Regular Board Meeting</td>
+                <td><a href="/x/Board-Agenda-Packet-October-22-2026.pdf">Agenda</a></td></tr>
+          </table></td></tr></table>"""
+        got = sorted(m["date"] for m in nctd.parse_meetings(html))
+        self.assertEqual(got, ["01/21/2027", "10/22/2026"])
+
+
 if __name__ == "__main__":
     unittest.main()
