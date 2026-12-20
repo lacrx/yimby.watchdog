@@ -104,6 +104,8 @@ def _tally(first, second):
         y, n = int(m.group(1)), int(m.group(2))
         return (y, n, False) if y >= n and y + n <= 9 else None
     a = a.rstrip("-–")
+    if a == "for" and b in ZERO:  # "approved for zero"; "approved for one year" is not a count
+        return 4, 0, True
     y = _num(a)
     if y is None:
         return None
@@ -119,7 +121,10 @@ def fix_votes(text):
         if not got:
             return m.group(0)
         y, n, used = got
-        tail = "" if used else (m.group(3) or "")
+        # Keep the sentence's own punctuation: "for zero." -> "4-0."
+        end = m.group(3) if used else m.group(2)
+        punct = re.search(r"[.,;:!?]*$", (end or "")).group(0)
+        tail = punct if used else punct + (m.group(3) or "")
         return f"{m.group(1)}{y}-{n}{tail}"
     return MOTION_RE.sub(repl, text)
 
@@ -149,6 +154,6 @@ def is_caption(meeting_id, state_file):
 
 
 def prepare(text, agency_slug, figures):
-    """(cleaned text, roster names) for a caption transcript."""
+    """(cleaned text, roster names) for a caption transcript. Callers add caption_context."""
     boards = roster(figures, agency_slug)
     return clean_text(text, boards), all_names(boards)

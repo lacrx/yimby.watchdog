@@ -57,7 +57,7 @@ class Votes(unittest.TestCase):
             "motion approved 5 Z thank you": "motion approved 5-0 thank you",
             "motion approved five zero": "motion approved 5-0",
             "Motion approved 5.0 thank": "Motion approved 5-0 thank",
-            "motion approved 50. thank": "motion approved 5-0 thank",
+            "motion approved 50. thank": "motion approved 5-0. thank",
             "motion approve 4 1 and": "motion approve 4-1 and",
             "motion passes 3 2 Robinson": "motion passes 3-2 Robinson",
         }

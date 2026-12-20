@@ -362,6 +362,109 @@ def is_recap_vote(vote, meeting_date):
     return False
 
 
+_TALLY = re.compile(r"(\d+)\s*[-–]\s*(\d+)")
+_ABSTAIN = re.compile(r"\d+\s*[-–]\s*\d+\s*[-–]\s*(\d+)")
+
+
+def _counts_agree(clerk_vote, ht, ct):
+    """A chair reading "5-0-2" aloud often says "5-2": abstentions heard as noes still agree."""
+    if not ht or not ct or ht == ct:
+        return True
+    m = _ABSTAIN.search(str(clerk_vote.get("result") or ""))
+    return bool(m) and ht == (ct[0], ct[1] + int(m.group(1)))
+_ITEM_NO = re.compile(r"\bitems?[\s-]*(?:no\.?\s*)?(\d{1,2}[a-z]?)(?:\s*(?:-|–|through|to)\s*(\d{1,2}))?", re.I)
+_STOP = set("the and for with from that this approval approve adopt adoption resolution "
+            "ordinance city council item items agreement amount".split())
+
+
+def _tally(v):
+    m = _TALLY.search(str(v.get("result") or ""))
+    return (int(m.group(1)), int(m.group(2))) if m else None
+
+
+def _item_numbers(v):
+    """({item numbers}, is_consent) from "item-11", "Item No. 4", "items 3 through 10"."""
+    text = f"{v.get('item_id') or ''} {v.get('item') or ''}"[:120]
+    nums = set()
+    for a, b in _ITEM_NO.findall(text):
+        nums.add(a.lower())
+        if b and a.isdigit() and int(a) < int(b) <= int(a) + 30:
+            nums.update(str(n) for n in range(int(a), int(b) + 1))
+    return nums, "consent" in text.lower()
+
+
+def _words(v):
+    return {w for w in re.findall(r"[a-z]{4,}", str(v.get("item") or "").lower()) if w not in _STOP}
+
+
+def _same_item(a, b):
+    na, ca = _item_numbers(a)
+    nb, cb = _item_numbers(b)
+    if ca and cb:
+        return True  # one consent calendar a meeting
+    if ca != cb:
+        return False
+    if na and nb:
+        return bool(na & nb)
+    wa, wb = _words(a), _words(b)
+    return bool(wa and wb) and len(wa & wb) / min(len(wa), len(wb)) >= 0.5
+
+
+def logic_problems(v, seats):
+    """Reasons a heard vote cannot be right, from the count alone."""
+    t = _tally(v)
+    if not t:
+        return []
+    ayes, noes = t
+    out = []
+    if seats and ayes + noes > seats:
+        out.append("count exceeds members voting")
+    res = str(v.get("result") or "").lower()
+    if (res.startswith(("approved", "passed", "adopted", "carried")) and ayes <= noes) or \
+            (res.startswith("failed") and ayes > noes):
+        out.append("result contradicts count")
+    return out
+
+
+def reconcile_votes(clerk, heard, has_minutes=None, disputes=True):
+    """Heard (transcript) votes that add something the clerk's record does not have.
+
+    Automatic captions mishear counts and names, so the clerk's minutes are the
+    record. A heard vote on an item the clerk recorded is not added a second
+    time: it confirms the clerk's vote (`_heard: "agrees"`) or, when the counts
+    differ, marks it (`_heard: "says 4-1"`). A heard vote the clerk did not
+    record is kept, with `_unverified` reasons: "not in minutes" when the
+    meeting has minutes (`has_minutes`; default: any clerk vote), and any count that cannot be right (more votes than the
+    clerk recorded on any item that day, or "approved" on a losing count).
+    With `disputes=False` (clerk votes from packets and staff reports, which
+    often reprint an advisory board's vote), only an agreeing count is a match.
+    """
+    # Absences lower a count, never raise it: the most the clerk recorded voting.
+    seats = max((sum(t) for t in map(_tally, clerk) if t), default=0)
+    taken, extra = set(), []
+    for v in heard:
+        if not isinstance(v, dict):
+            continue
+        ht = _tally(v)
+        cands = [i for i, c in enumerate(clerk)
+                 if i not in taken and isinstance(c, dict) and _same_item(c, v)
+                 and (disputes or _counts_agree(c, ht, _tally(c)))]
+        # A main motion and its amendment share an item number: pair equal counts first.
+        match = next((i for i in cands if _tally(clerk[i]) == ht), cands[0] if cands else None)
+        if match is not None:
+            taken.add(match)
+            c = clerk[match]
+            ct = _tally(c)
+            c["_heard"] = "agrees" if _counts_agree(c, ht, ct) else f"says {ht[0]}-{ht[1]}"
+            continue
+        reasons = list(v.get("_unverified") or [])
+        minutes = bool(clerk) if has_minutes is None else has_minutes
+        reasons += [r for r in (["not in minutes"] if minutes else []) + logic_problems(v, seats)
+                    if r not in reasons]
+        extra.append({**v, "_unverified": reasons} if reasons else v)
+    return extra
+
+
 def merge_records(meeting_id, records, doc_dates=None):
     """Merge multiple document records into one consolidated meeting record.
 
@@ -377,6 +480,8 @@ def merge_records(meeting_id, records, doc_dates=None):
     if doc_dates is None:
         doc_dates = {}
     all_votes = []
+    heard_votes = []  # from a transcript; reconciled with the clerk's votes below
+    minute_votes = []  # the clerk's own record, matched first
     all_housing = []
     all_fiscal = []
     all_legal = []
@@ -434,7 +539,12 @@ def merge_records(meeting_id, records, doc_dates=None):
             recaps = [v for v in votes if is_recap_vote(v, when)]
             current = [v for v in votes if not is_recap_vote(v, when)]
             recap_ids = {v.get("item_id") for v in recaps if v.get("item_id")}
-            all_votes.extend(current)
+            if r.get("_source_type") == "transcript":
+                heard_votes.extend(current)
+            else:
+                all_votes.extend(current)
+                if r.get("doc_type") == "minutes":
+                    minute_votes.extend(current)
             # A record whose every vote is a recap (a staff report recounting
             # an old decision) has no current vote for a position to rest on,
             # and its positions often carry no item_id to match.
@@ -470,7 +580,13 @@ def merge_records(meeting_id, records, doc_dates=None):
     # Deduplicate votes by item_id (preferred) or item description
     seen_votes = set()
     deduped_votes = []
-    for v in all_votes:
+    # Match heard votes to the minutes first: a staff report's vote on the same item
+    # is often the advisory board's ("6-0-0" by the Housing Commission), not this body's.
+    others = [v for v in all_votes if not any(v is m for m in minute_votes)]
+    heard_extra = reconcile_votes(minute_votes, heard_votes, has_minutes=bool(minute_votes))
+    if others:
+        heard_extra = reconcile_votes(others, heard_extra, has_minutes=bool(minute_votes), disputes=False)
+    for v in all_votes + heard_extra:
         key = v.get("item_id") or v.get("item", "").lower().strip()[:80]
         if key and key not in seen_votes:
             seen_votes.add(key)
@@ -497,7 +613,7 @@ def merge_records(meeting_id, records, doc_dates=None):
         "public_comments": all_comments,
         "key_quotes": all_quotes,
         "fact_check": _sum_fact_checks(records),
-        "procedural_only": len(all_votes) == 0 and len(all_housing) == 0 and len(all_fiscal) == 0,
+        "procedural_only": len(all_votes) + len(heard_extra) == 0 and len(all_housing) == 0 and len(all_fiscal) == 0,
     }
 
 
