@@ -113,7 +113,10 @@ class TranscriptQueue(unittest.TestCase):
         cls.q = staticmethod(queue_for)
 
     def test_rules(self):
-        q, cut = self.q, "2026-12-05"
+        cut, today = "2026-12-05", "2026-12-19"
+
+        def q(*a, **k):
+            return self.q(*a, today=today, **k)
         self.assertTrue(q({}, "2026-12-10", "hot", cut))
         self.assertFalse(q({}, "2025-01-01", "hot", cut))
         self.assertTrue(q({}, "2025-01-01", "cold", cut))
@@ -121,9 +124,16 @@ class TranscriptQueue(unittest.TestCase):
         self.assertFalse(q(None, "", "cold", cut))
         self.assertFalse(q({"tally_only": True}, "2026-12-10", "hot", cut))
         fwd = {"forward_only": True, "enabled_date": "2026-07-13"}
-        self.assertTrue(q(fwd, "2026-08-01", "hot", cut))
+        self.assertTrue(q(fwd, "2026-12-10", "hot", cut))
+        # Inside the forward window but not recent: cold, even when skipping backlog.
+        self.assertFalse(q(fwd, "2026-08-01", "hot", cut))
+        self.assertTrue(q(fwd, "2026-08-01", "cold", cut, skip_forward_backlog=True))
         self.assertFalse(q(fwd, "2026-01-01", "hot", cut))
         self.assertFalse(q(fwd, "2026-01-01", "cold", cut, skip_forward_backlog=True))
+        self.assertTrue(q(fwd, "2026-01-01", "cold", cut))
+        # A future date is a scraper error, not a recent meeting.
+        self.assertFalse(q({}, "2027-10-22", "hot", cut))
+        self.assertTrue(q({}, "2027-10-22", "cold", cut))
         self.assertTrue(q({}, "2020-01-01", None, cut))
 
 

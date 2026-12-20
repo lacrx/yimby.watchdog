@@ -1217,23 +1217,32 @@ def transcript_meeting(transcript_path):
     return mdir.parent.parent.name, normalize_date(str(meta.get("date") or "").split("T")[0])
 
 
-def queue_for(cfg, meeting_date, queue, hot_cutoff, include_tally=False, skip_forward_backlog=False):
-    """Whether a transcript belongs in this queue, by the rules documents follow.
+def queue_for(cfg, meeting_date, queue, hot_cutoff, include_tally=False, skip_forward_backlog=False,
+              today=None):
+    """Whether a transcript belongs in this queue.
 
-    No agency (a transcript whose meeting is unknown) or no date counts as hot, so a
-    hand-made transcript is never lost. tally_only agencies are not extracted.
+    Hot is the last hot_days only, for every agency. Documents of a forward_only agency
+    are hot from enabled_date on, but a transcript is a 2-6 chunk extraction and the hot
+    run has no time limit, so its older ones wait in cold. They are inside the forward
+    window, so --skip-forward-backlog does not drop them; only those before enabled_date
+    are backlog. A date after today is a scraper error (NCTD stored 2026 meetings as
+    2027), not a recent meeting, so it goes to cold. No agency or no date counts as hot,
+    so a hand-made transcript is never lost. tally_only agencies are not extracted.
     """
     cfg = cfg or {}
     if cfg.get("tally_only") and not include_tally:
         return False
     if not queue:
         return True
-    if cfg.get("forward_only"):
-        if queue == "hot":
-            return bool(meeting_date) and meeting_date >= cfg.get("enabled_date", "")
-        return not skip_forward_backlog
-    is_hot = not meeting_date or meeting_date >= hot_cutoff
-    return is_hot if queue == "hot" else not is_hot
+    today = today or datetime.now().date().isoformat()
+    is_hot = not meeting_date or hot_cutoff <= meeting_date <= today
+    if queue == "hot":
+        return is_hot
+    if is_hot:
+        return False
+    if cfg.get("forward_only") and skip_forward_backlog:
+        return meeting_date >= cfg.get("enabled_date", "")
+    return True
 
 
 def needs_reextraction(source_path, out_path):
