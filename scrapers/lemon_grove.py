@@ -84,7 +84,7 @@ def _parse_detail(html, detail_url):
     docs = []
     for a in soup.find_all("a", href=True):
         href = a["href"]
-        if UUID_RE.search(href) and "/Detail/" in href:
+        if UUID_RE.search(href) and "/detail/" in href.lower():
             label = a.get_text(strip=True)
             url = href if href.startswith("http") else f"{BASE_URL}{href}"
             docs.append((url, label))
@@ -114,6 +114,16 @@ def _guess_detail_url(session, body, dt):
 
 
 EMPTY_LISTING_MAX_DAYS = 45
+# What the portal renders for an empty date range (seen 2026-12-20). An empty
+# parse counts as "nothing upcoming" only with both present; without them the
+# page changed shape and the parser may be blind.
+LISTING_CONTAINER = "govstackEvents"
+EMPTY_MARKER = "No Events Available"
+
+
+def listing_says_empty(html):
+    """True when the page is the events portal and it says it has no events."""
+    return f'id="{LISTING_CONTAINER}"' in html and EMPTY_MARKER in html
 
 
 def _newest_stored_age_days(meetings_dir):
@@ -147,12 +157,12 @@ def cmd_fetch(args):
     session.headers.update({"User-Agent": BROWSER_UA})
 
     events = []
-    listing_ok = False
+    listing_empty = False
     try:
         resp = session.get(LISTING_URL, timeout=30)
         resp.raise_for_status()
         events = _parse_listing(resp.text)
-        listing_ok = True
+        listing_empty = listing_says_empty(resp.text)
     except requests.RequestException as e:
         # HTTPError, Timeout, ConnectionError: fall through to rechecks of
         # stored meetings; the empty-listing failure is emitted at the end.
@@ -259,14 +269,17 @@ def cmd_fetch(args):
     log_discovery(SLUG, meetings_new=new_count, docs_new=doc_count)
     print(f"\nDone. {new_count} new meetings, {doc_count} documents extracted.")
     if not events:
-        # The listing is upcoming-only, so a loaded-but-empty page is normal
-        # in a gap between meetings (e.g. the holiday break). It is a failure
-        # only if the page did not load or we have been silent too long.
+        # The listing is upcoming-only, so an empty page is normal in a gap
+        # between meetings (e.g. the holiday break). It is a failure if the
+        # page did not load, does not say it is empty, or we have been silent
+        # too long.
         age = _newest_stored_age_days(meetings_dir)
-        if listing_ok and age is not None and age <= EMPTY_LISTING_MAX_DAYS:
+        if listing_empty and age is not None and age <= EMPTY_LISTING_MAX_DAYS:
             print("  No upcoming meetings listed")
             return
-        print("ERROR: Lemon Grove: listing parsed 0 meetings")
+        why = (f"newest stored meeting is {age} days old" if listing_empty
+               else "page did not load or lacks the portal's empty marker")
+        print(f"ERROR: Lemon Grove: listing parsed 0 meetings ({why})")
         sys.exit(3)
 
 

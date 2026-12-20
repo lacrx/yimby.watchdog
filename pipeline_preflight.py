@@ -332,8 +332,11 @@ def probe_lemon_grove_events(cfg):
                         headers={"User-Agent": BROWSER_UA})
     if resp.status_code != 200:
         return False, f"HTTP {resp.status_code}"
-    detail_count = resp.text.count("/Detail/")
+    detail_count = resp.text.lower().count("/detail/")
     if detail_count == 0:
+        from scrapers.lemon_grove import listing_says_empty
+        if listing_says_empty(resp.text):
+            return True, "OK (portal says no upcoming events)"
         return False, "no event detail links found"
     return True, f"OK ({detail_count} event links)"
 
