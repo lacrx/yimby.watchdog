@@ -38,6 +38,7 @@ from civic_utils import (all_docs_dirs, all_meetings_dirs, load_json, agency_dat
 from transforms.triage import predict_relevance, is_numeric_chunk, numeric_ratio
 from transforms.decision_gate import Gate
 from transforms.fact_check import check_record
+from transforms import caption_cleanup
 import config
 
 DATA_DIR = REPO_ROOT / "data"
@@ -1879,6 +1880,13 @@ def cmd_extract(args):
                         continue
 
                 meta = get_meeting_meta(sf)
+                if source_type == "transcript" and caption_cleanup.is_caption(
+                        sf.stem.replace("-transcript", ""), DATA_DIR / "captions-state.json"):
+                    slug, _ = transcript_meeting(sf)
+                    text, names = caption_cleanup.prepare(
+                        text, slug, config.get("figures/known_figures", {}))
+                    meta = {**meta, "transcript_source": caption_cleanup.MODEL_NOTE,
+                            "known_officials": names}
                 try:
                     record, error_cat = extract_structured(text, meta, cache_path=None if args.force else chunk_cache_path(out_path))
                 except AuthError as e:
