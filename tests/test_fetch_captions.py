@@ -157,5 +157,40 @@ class TranscriptQueue(unittest.TestCase):
         self.assertTrue(q({}, "2020-01-01", None, cut))
 
 
+class _Resp:
+    def __init__(self, status, text=""):
+        self.status_code, self.text = status, text
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            import requests
+            raise requests.HTTPError(f"{self.status_code} error")
+
+
+class _Session:
+    def __init__(self, vtt):
+        self.vtt = vtt
+
+    def get(self, url):
+        if url.endswith(".vtt"):
+            return self.vtt
+        return _Resp(200, '<track kind="captions" src="https://swagit-video.granicus.com/c/x-en.vtt">')
+
+
+@unittest.skipIf(fc is None, "requests not installed")
+class FetchSwagit(unittest.TestCase):
+    URL = "https://carlsbadca.new.swagit.com/videos/233300"
+    DENIED = '<?xml version="1.0" encoding="UTF-8"?>\n<Error><Code>AccessDenied</Code><Message>Access Denied</Message></Error>'
+
+    def test_missing_vtt_on_s3_is_no_captions(self):
+        with self.assertRaises(fc.NoCaptions):
+            fc.fetch_swagit(self.URL, _Session(_Resp(403, self.DENIED)))
+
+    def test_other_403_is_still_an_error(self):
+        import requests
+        with self.assertRaises(requests.HTTPError):
+            fc.fetch_swagit(self.URL, _Session(_Resp(403, "<html>Forbidden by WAF</html>")))
+
+
 if __name__ == "__main__":
     unittest.main()
