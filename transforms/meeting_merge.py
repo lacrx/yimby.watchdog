@@ -106,6 +106,10 @@ def canonical_ids(meetings):
     for mid, (slug, m) in meetings.items():
         if m.get("superseded_by"):
             union(mid, m["superseded_by"])
+        if m.get("same_meeting"):
+            # San Diego: a Granicus clip (video) and its OnBase meeting (documents).
+            # Not superseded_by: the clip stays live so its captions are fetched.
+            union(mid, m["same_meeting"])
         if m.get("same_day_role") == "additional":
             for other in m.get("same_day_meetings") or []:
                 if meetings.get(other, (None, {}))[1].get("same_day_role") == "primary":

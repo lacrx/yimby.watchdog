@@ -734,10 +734,20 @@ def normalize_date(date_str):
 
 
 def _match_meeting_id(filename, meeting_ids):
-    """Find which meeting_id a document filename belongs to (prefix match)."""
-    for mid in sorted(meeting_ids, key=len, reverse=True):
-        if filename.startswith(mid + "-") or filename == mid + ".txt":
-            return mid
+    """Find which meeting_id a document filename belongs to (longest prefix match).
+
+    `meeting_ids` may be a set for speed: San Diego has ~50k documents and
+    thousands of meetings, and a scan of every id per file is quadratic.
+    """
+    ids = meeting_ids if isinstance(meeting_ids, (set, frozenset, dict)) else set(meeting_ids)
+    stem = filename[:-4] if filename.endswith(".txt") else None
+    if stem in ids:
+        return stem
+    # Every '-' in the name is a place a meeting id could end; longest first.
+    cuts = [i for i, ch in enumerate(filename) if ch == "-"]
+    for i in reversed(cuts):
+        if filename[:i] in ids:
+            return filename[:i]
     return None
 
 
@@ -801,7 +811,7 @@ def rebuild_doc_index(slug, state, docs_dir):
     Falls back to filed_date when no extraction exists.
     """
     meetings = state.get("meetings", {})
-    meeting_ids = list(meetings.keys())
+    meeting_ids = set(meetings)
     documents = {}
 
     docs_path = Path(docs_dir)

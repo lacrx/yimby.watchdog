@@ -1168,6 +1168,10 @@ def collect_all_sources(queue=None, hot_days=14, include_tally=False, skip_forwa
             continue
         if is_forward_only and queue == "cold" and skip_forward_backlog:
             continue
+        # Documents always left to the time-boxed cold run. San Diego's item
+        # attachments: up to 220 a Council meeting, which the hot run, with no
+        # time limit, would spend the whole night on.
+        cold_only = re.compile(cfg["cold_only"]) if cfg.get("cold_only") else None
         for f in sorted(ddir.glob("*.txt"), reverse=True):
             if queue:
                 meeting_date = doc_index.get(f.name, "")
@@ -1177,6 +1181,8 @@ def collect_all_sources(queue=None, hot_days=14, include_tally=False, skip_forwa
                         continue
                 elif not is_forward_only:
                     is_hot = meeting_date >= hot_cutoff if meeting_date else False
+                    if cold_only and cold_only.search(f.name):
+                        is_hot = False
                     if queue == "hot" and not is_hot:
                         continue
                     if queue == "cold" and is_hot:
@@ -1196,14 +1202,43 @@ def collect_all_sources(queue=None, hot_days=14, include_tally=False, skip_forwa
                 transcripts.append((meeting_date, f))
     transcripts.sort(key=lambda t: (t[0], t[1].name), reverse=True)  # newest first
 
-    # Cold queue: oldest documents first to work through backlog systematically
+    # Cold queue: each agency's backlog oldest first, unless it says cold_order:
+    # newest, and the agencies taken in turn, so no one backlog holds the night.
     if queue == "cold":
-        sources.reverse()
+        sources = interleave_cold(sources, agencies, doc_index)
     # Transcripts go ahead of documents, newest first: a meeting's spoken record is
     # what the agenda PDFs lack, and a recent one matters more than an old one.
     sources[:0] = [("transcript", f) for _, f in transcripts]
 
     return sources
+
+
+def interleave_cold(sources, agencies, doc_index):
+    """Cold documents in round robin across agencies, one each in turn.
+
+    Each agency's run is ordered by meeting date from the doc index (undated last),
+    oldest first unless its config sets cold_order: newest. Filenames are no proxy
+    for date: meeting ids are numeric ("obcc-999" sorts after "obcc-7000"). San
+    Diego's history is ~70k documents back to 2009, ten times any other agency's;
+    oldest first in one queue it would be the only agency cold extraction reached
+    for years, and the night would go to 2009 before last year.
+    """
+    by_agency = {}
+    for item in sources:
+        slug = item[1].parent.parent.name
+        by_agency.setdefault(slug, []).append(item)
+    runs = []
+    for slug, items in by_agency.items():
+        newest = (agencies.get(slug) or {}).get("cold_order") == "newest"
+        dated = [it for it in items if doc_index.get(it[1].name)]
+        undated = sorted((it for it in items if not doc_index.get(it[1].name)),
+                         key=lambda it: it[1].name)
+        dated.sort(key=lambda it: (doc_index[it[1].name], it[1].name), reverse=newest)
+        runs.append(dated + undated)
+    out = []
+    for i in range(max((len(r) for r in runs), default=0)):
+        out.extend(r[i] for r in runs if i < len(r))
+    return out
 
 
 def transcript_meeting(transcript_path):

@@ -584,8 +584,14 @@ def cmd_fetch(args):
         print(f"{slug} is not a Granicus agency (platform: {cfg['platform']})")
         sys.exit(1)
 
+    started = time.time()
     base_url = cfg["base_url"]
     view_id = cfg.get("view_id", 1)
+    # San Diego files one Granicus view per body; `views` lists them all.
+    view_ids = cfg.get("views") or [view_id]
+    # With an `onbase:` block the documents come from OnBase (onbase.py) and
+    # Granicus supplies only the clip rows that carry video and captions.
+    clips_only = bool(cfg.get("onbase"))
     data_dir = agency_data_dir(slug)
     docs_dir = data_dir / "documents"
     meetings_dir = data_dir / "meetings"
@@ -601,21 +607,25 @@ def cmd_fetch(args):
     years = float(args.years) if args.years else 1
     cutoff = datetime.now() - timedelta(days=365 * years)
 
-    print(f"Fetching {cfg['name']} meetings (Granicus view_id={view_id})...")
-    xml_text = fetch_rss(base_url, view_id)
-    items = parse_rss(xml_text, cutoff_date=cutoff)
-    print(f"  {len(items)} meetings in RSS feed (after {cutoff.strftime('%Y-%m-%d')} cutoff)")
+    items = []
+    for view_id in view_ids:
+        print(f"Fetching {cfg['name']} meetings (Granicus view_id={view_id})...")
+        xml_text = fetch_rss(base_url, view_id)
+        view_items = parse_rss(xml_text, cutoff_date=cutoff)
+        print(f"  {len(view_items)} meetings in RSS feed (after {cutoff.strftime('%Y-%m-%d')} cutoff)")
 
-    # RSS feeds are capped (~100 items). For deep historical fetches,
-    # supplement with HTML scraping of the ViewPublisher archive page.
-    rss_ids = {it["meeting_id"] for it in items}
-    oldest_rss = min((it["date"] for it in items if it["date"]), default=None)
-    if oldest_rss and cutoff < oldest_rss:
-        print(f"  RSS oldest: {oldest_rss.strftime('%Y-%m-%d')}, cutoff: {cutoff.strftime('%Y-%m-%d')} — fetching HTML archive...")
-        html_items = fetch_viewpublisher_html(base_url, view_id, cutoff_date=cutoff)
-        new_from_html = [it for it in html_items if it["meeting_id"] not in rss_ids]
-        print(f"  {len(html_items)} meetings in HTML archive, {len(new_from_html)} beyond RSS")
-        items.extend(new_from_html)
+        # RSS feeds are capped (~100 items). For deep historical fetches,
+        # supplement with HTML scraping of the ViewPublisher archive page.
+        rss_ids = {it["meeting_id"] for it in view_items}
+        oldest_rss = min((it["date"] for it in view_items if it["date"]), default=None)
+        if oldest_rss and cutoff < oldest_rss:
+            print(f"  RSS oldest: {oldest_rss.strftime('%Y-%m-%d')}, cutoff: {cutoff.strftime('%Y-%m-%d')} — fetching HTML archive...")
+            html_items = fetch_viewpublisher_html(base_url, view_id, cutoff_date=cutoff)
+            new_from_html = [it for it in html_items if it["meeting_id"] not in rss_ids]
+            print(f"  {len(html_items)} meetings in HTML archive, {len(new_from_html)} beyond RSS")
+            view_items.extend(new_from_html)
+        seen_ids = {it["meeting_id"] for it in items}
+        items.extend(it for it in view_items if it["meeting_id"] not in seen_ids)
 
     # Drop undated archive items: they cannot be windowed or matched to anything.
     undated = [it for it in items if not it["date"]]
@@ -692,6 +702,19 @@ def cmd_fetch(args):
             print(f"  RECHECK: {item['title']} (no documents yet)")
 
         if failed.get(mid, {}).get("permanent") and not item.get("forced"):
+            continue
+
+        if clips_only:
+            # The video row; its documents are on the OnBase meeting (onbase.py).
+            meta = load_json(meeting_file) or {}
+            if not meta.get("no_assets"):
+                meta["no_assets"] = True
+                meta["no_assets_reason"] = "granicus: video only; documents come from OnBase"
+                save_json(meeting_file, meta)
+            state["meetings"][mid] = {
+                "fetched": datetime.now().isoformat(), "title": item["title"],
+                "date": item["date"].strftime("%m/%d/%Y") if item["date"] else "",
+            }
             continue
 
 
@@ -861,10 +884,35 @@ def cmd_fetch(args):
 
     state["last_fetch"] = datetime.now().isoformat()
     reconcile_superseded(slug, meetings_dir, docs_dir)
+    onbase_error = None
+    if clips_only:
+        import onbase
+        # The pipeline kills a phase at 30 minutes; leave room to save state.
+        budget = int(cfg["onbase"].get("max_seconds", 1500)) - (time.time() - started)
+        try:
+            _, added = onbase.fetch(slug, cfg, state, time.time() + max(60, budget))
+            doc_count += added
+        except Exception as e:
+            onbase_error = e
+            print(f"ERROR: OnBase fetch failed: {type(e).__name__}: {e}")
+            civic_utils.log_failure(slug, f"{cfg['name']} OnBase fetch", platform="onbase",
+                                    url=onbase.HOST, msg=f"{type(e).__name__}: {str(e)[:200]}")
+    if cfg.get("planning_commission"):
+        import sd_planning
+        try:
+            doc_count += sd_planning.fetch(slug, state, time.time() + 300)
+        except Exception as e:
+            onbase_error = onbase_error or e
+            print(f"ERROR: Planning Commission fetch failed: {type(e).__name__}: {e}")
+            civic_utils.log_failure(slug, f"{cfg['name']} Planning Commission fetch",
+                                    platform="drupal", url=sd_planning.BASE,
+                                    msg=f"{type(e).__name__}: {str(e)[:200]}")
     rebuild_doc_index(slug, state, docs_dir)
     save_json(state_file, state)
     log_discovery(slug, meetings_new=new_count, docs_new=doc_count)
     print(f"\nDone. {new_count} new meetings, {doc_count} documents extracted.")
+    if onbase_error:
+        sys.exit(2)
 
 
 def cmd_list(args):
