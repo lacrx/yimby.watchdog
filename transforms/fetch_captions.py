@@ -226,6 +226,11 @@ def fetch_swagit(url, session):
     r = session.get(vtt_url)
     if r.status_code == 404:
         raise NoCaptions("caption track 404")
+    # Some pages link a .vtt the S3 bucket does not hold. S3 answers a missing key with
+    # 403 AccessDenied when listing is off, while a real file there answers 200 (Carlsbad,
+    # 2026-12-20). Any other 403 is still an error.
+    if r.status_code == 403 and "<Code>AccessDenied</Code>" in r.text[:500]:
+        raise NoCaptions("caption track missing from storage (403 AccessDenied)")
     r.raise_for_status()
     return parse_vtt(r.text)
 
