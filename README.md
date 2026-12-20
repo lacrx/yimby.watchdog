@@ -14,7 +14,7 @@ This stack does:
 
 1. **Scrapes** every meeting agenda, staff report, and attachment from 22 agencies across 16 platform types
 2. **Fetches** building permits (eTRAKiT, ArcGIS) and planning projects, cross-referenced into unified housing project entities
-3. **Transcribes** meeting audio/video using Whisper
+3. **Transcribes** meetings: the host's own captions where it publishes them (Granicus, Swagit, YouTube), Whisper otherwise
 4. **Extracts** structured records from every document (votes, motions, fiscal impacts, housing items, council positions) into machine-readable JSONL
 5. **Rolls up** all sources (meetings + permits + intel) into independent monthly digests with content-hash change detection
 6. **Monitors** RSS feeds and web pages from housing enforcement orgs, state agencies, transit, and local journalism
@@ -122,6 +122,7 @@ scrapers/
 
   Video:
     YouTube  ──► discover_videos.py ──► data/transcribe-batch.json
+    Granicus / Swagit / YouTube captions ──► fetch_captions.py ──► data/transcripts/ (nightly, free)
 
 transforms/
   documents/*.txt ──► extract_structured.py (claude -p) ──► structured/*.json
@@ -378,6 +379,7 @@ yimby.watchdog/
 │   ├── enrich_permits.py       # Permit zone/GIS enrichment
 │   ├── export_parquet.py       # Parquet export for DuckDB
 │   ├── split_packets.py        # eScribe packet splitter
+│   ├── fetch_captions.py       # Free host captions (runs before Whisper)
 │   ├── transcribe.py           # Whisper API transcription
 │   ├── transcribe_local.py     # Local faster-whisper transcription
 │   └── triage.py               # Document relevance filter
@@ -395,7 +397,7 @@ yimby.watchdog/
     ├── {agency}/permits/       # Permit JSONL files
     ├── structured/             # Extracted records, meetings, monthly digests
     ├── exports/                # Parquet files
-    ├── transcripts/            # Whisper output
+    ├── transcripts/            # Host captions and Whisper output
     └── intel/                  # RSS/web intel
 ```
 

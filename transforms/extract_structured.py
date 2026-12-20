@@ -34,7 +34,7 @@ sys.path.insert(0, str(REPO_ROOT))
 from civic_utils import (all_docs_dirs, all_meetings_dirs, load_json, agency_data_dir,
                          agency_docs_dir, load_agencies, claude_p_command,
                          failure_entry, report_exception, report_failure,
-                         _agency_from_path)
+                         _agency_from_path, normalize_date)
 from transforms.triage import predict_relevance, is_numeric_chunk, numeric_ratio
 from transforms.decision_gate import Gate
 from transforms.fact_check import check_record
@@ -1183,17 +1183,57 @@ def collect_all_sources(queue=None, hot_days=14, include_tally=False, skip_forwa
 
             sources.append(("doc", f))
 
-    # Transcripts are always hot — expensive to produce, extract promptly
-    if queue != "cold":
-        if TRANSCRIPTS_DIR.exists():
-            for f in sorted(TRANSCRIPTS_DIR.glob("*-transcript.txt"), reverse=True):
-                sources.append(("transcript", f))
+    # Transcripts follow their meeting's agency and date like any document. They used to
+    # be hot regardless, which was harmless at 38 hand-made Whisper transcripts; free
+    # captions (fetch_captions.py) add hundreds of old meetings at once.
+    transcripts = []
+    if TRANSCRIPTS_DIR.exists():
+        for f in TRANSCRIPTS_DIR.glob("*-transcript.txt"):
+            slug, meeting_date = transcript_meeting(f)
+            if queue_for(slug and agencies.get(slug), meeting_date, queue, hot_cutoff,
+                         include_tally, skip_forward_backlog):
+                transcripts.append((meeting_date, f))
+    transcripts.sort(key=lambda t: (t[0], t[1].name), reverse=True)  # newest first
 
-    # Cold queue: oldest first to work through backlog systematically
+    # Cold queue: oldest documents first to work through backlog systematically
     if queue == "cold":
         sources.reverse()
+    # Transcripts go ahead of documents, newest first: a meeting's spoken record is
+    # what the agenda PDFs lack, and a recent one matters more than an old one.
+    sources[:0] = [("transcript", f) for _, f in transcripts]
 
     return sources
+
+
+def transcript_meeting(transcript_path):
+    """(agency slug, meeting date as YYYY-MM-DD) for a transcript, or (None, "")."""
+    mdir = _meeting_dirs_by_id().get(transcript_path.name[:-len("-transcript.txt")])
+    if mdir is None:
+        return None, ""
+    try:
+        meta = json.loads((mdir / "meeting.json").read_text())
+    except (OSError, json.JSONDecodeError):
+        meta = {}
+    return mdir.parent.parent.name, normalize_date(str(meta.get("date") or "").split("T")[0])
+
+
+def queue_for(cfg, meeting_date, queue, hot_cutoff, include_tally=False, skip_forward_backlog=False):
+    """Whether a transcript belongs in this queue, by the rules documents follow.
+
+    No agency (a transcript whose meeting is unknown) or no date counts as hot, so a
+    hand-made transcript is never lost. tally_only agencies are not extracted.
+    """
+    cfg = cfg or {}
+    if cfg.get("tally_only") and not include_tally:
+        return False
+    if not queue:
+        return True
+    if cfg.get("forward_only"):
+        if queue == "hot":
+            return bool(meeting_date) and meeting_date >= cfg.get("enabled_date", "")
+        return not skip_forward_backlog
+    is_hot = not meeting_date or meeting_date >= hot_cutoff
+    return is_hot if queue == "hot" else not is_hot
 
 
 def needs_reextraction(source_path, out_path):

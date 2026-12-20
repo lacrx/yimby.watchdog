@@ -496,6 +496,19 @@ VIDEO_RC=0
 run_with_timeout python3 scrapers/discover_videos.py >> data/video-discovery.log 2>&1 || VIDEO_RC=$?
 if [ "$VIDEO_RC" -ne 0 ]; then log_phase_error "Video discovery" "$VIDEO_RC" "" "" data/video-discovery.log; else log "Video discovery done."; fi
 
+# ── 1d2: Free captions from the video hosts (Granicus, Swagit, YouTube) ──
+# Runs every night, unlike Whisper below: a caption file is one HTTP request. A meeting
+# that gets captions here is skipped by transcription, which checks for a transcript first.
+log "Fetching published meeting captions..."
+CAPTIONS_RC=0
+run_with_timeout python3 transforms/fetch_captions.py --max-seconds $((PHASE_TIMEOUT - 120)) \
+    >> data/captions.log 2>&1 || CAPTIONS_RC=$?
+if [ "$CAPTIONS_RC" -ne 0 ]; then
+    log_phase_error "Caption fetch" "$CAPTIONS_RC" "" "" data/captions.log
+else
+    log "Captions done. $(grep -E '^Done:' data/captions.log | tail -1)"
+fi
+
 # ── 1e: Transcribe audio (if enabled) ──
 # Only transcribe high-priority meetings by default (City Council, Planning Commission,
 # or meetings with housing/zoning keyword hits in agenda text).

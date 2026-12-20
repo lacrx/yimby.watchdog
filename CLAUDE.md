@@ -98,7 +98,7 @@ data/{agency_slug}/
 data/structured/      # Extracted JSONL (meetings-combined, all-records)
 data/structured/housing-projects.json  # Unified housing projects (cross-ref all sources)
 data/exports/         # Parquet files for DuckDB queries
-data/transcripts/     # Whisper transcription output
+data/transcripts/     # Transcripts: free host captions (fetch_captions.py, nightly) or Whisper
 ```
 
 Permits and planning projects are standalone structured data (type, description, status, dates) — they do NOT go through `claude -p` extraction. Meeting documents do. Building permits use `{platform}-permits-{year}.jsonl` (e.g. `etrakit-permits-2026.jsonl`, `arcgis-permits-2023.jsonl`), planning projects use `{platform}-projects-{year}.jsonl`. `housing_projects.py` cross-references permits, planning projects, HCD APR filings, and meeting extractions into a unified entity per named project.
