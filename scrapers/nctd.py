@@ -107,7 +107,9 @@ def parse_meetings(html):
     both are accepted. Layout: [0]=date, [1]=time, [2]=type, [3]=location,
     [4]=agenda, [5]=video. Header and note rows are skipped by content (a row
     must have 3+ cells and a parseable "Month DD" date). Year comes from the
-    table caption (or first row text).
+    table caption (or first row text). The page nests the past year's table inside
+    the current one, so a table reads only its own rows: without that, every 2026
+    row came back a second time stamped 2027.
     """
     soup = BeautifulSoup(html, "lxml")
     meetings = []
@@ -115,7 +117,7 @@ def parse_meetings(html):
     tables = soup.find_all("table", class_="agenda-table")
 
     for table in tables:
-        rows = table.find_all("tr")
+        rows = [r for r in table.find_all("tr") if r.find_parent("table") is table]
         if not rows:
             continue
 

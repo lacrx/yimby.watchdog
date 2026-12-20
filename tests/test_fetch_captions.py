@@ -86,6 +86,26 @@ class CaptionSource(unittest.TestCase):
 
 
 @unittest.skipIf(fc is None, "requests not installed")
+class Clean(unittest.TestCase):
+    def seg(self, text):
+        return {"start": 0, "end": 1, "text": text}
+
+    def test_noise_cues_dropped_speech_kept(self):
+        speech = [self.seg("Calling the meeting to order. Please take roll, council member.")] * 8
+        noise = [self.seg("&o&o&o&o&o&o&o&o&o&o"), self.seg("x\x7fx\x7f"), self.seg("nenenenenenenenenene")]
+        self.assertEqual(fc.clean(noise + speech), speech)
+
+    def test_noise_only_file_is_no_captions(self):
+        # San Marcos clip-44: letters with no words in them.
+        self.assertEqual(fc.clean([self.seg("FFCCCCGFGCCC"), self.seg("cAcAcAcAcAcAcAcAcAcAcACACABABA")] * 30), [])
+        self.assertEqual(fc.clean([self.seg("not going to be a")]), [])
+
+    def test_numbers_are_not_noise(self):
+        s = [self.seg("The budget adds 100000 dollars ... for the housing program next year.")] * 6
+        self.assertEqual(fc.clean(s), s)
+
+
+@unittest.skipIf(fc is None, "requests not installed")
 class Due(unittest.TestCase):
     today = date(2026, 12, 19)
 
