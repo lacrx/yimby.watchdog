@@ -345,7 +345,8 @@ agencies:
     bodies: []
     deep_fetch: false
     enabled: true
-    tally_only: true
+    # Extracted since 2026-12-19: its Granicus clips carry free captions
+    # (transforms/fetch_captions.py), the only spoken record we have for it.
 
   # ── East County / South County (WAF-sensitive or limited) ─────────
 

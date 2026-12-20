@@ -238,7 +238,7 @@ Agencies in `agencies.yaml` fall into three operational tiers:
 | Forward-only | `forward_only: true` | Scrape + extract, but only for meetings after `enabled_date`. No backfill. |
 | Tally-only | `tally_only: true` | Scrape only (for cost projection). No extraction. |
 
-Currently: 22 agencies enabled, 13 with extraction, 9 tally-only.
+Currently: 22 agencies enabled, 14 with extraction, 8 tally-only.
 
 ## Forking This
 
