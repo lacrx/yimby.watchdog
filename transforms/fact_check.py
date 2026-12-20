@@ -41,6 +41,8 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 from civic_utils import DATA_DIR, all_docs_dirs
+import config
+from transforms import caption_cleanup
 
 STRUCTURED_DIR = DATA_DIR / "structured"
 TRANSCRIPTS_DIR = DATA_DIR / "transcripts"
@@ -235,7 +237,14 @@ def source_text(record):
     for d in dirs + list(all_docs_dirs()) + [TRANSCRIPTS_DIR]:
         p = Path(d) / name
         if p.is_file():
-            return p.read_text(errors="replace")
+            text = p.read_text(errors="replace")
+            mid = name[:-len("-transcript.txt")] if name.endswith("-transcript.txt") else None
+            if mid and caption_cleanup.is_caption(mid, DATA_DIR / "captions-state.json"):
+                # Extraction read the repaired text; check against the same text.
+                hit = next(iter(DATA_DIR.glob(f"*/meetings/{mid}/meeting.json")), None)
+                slug = hit.parent.parent.parent.name if hit else None
+                text, _ = caption_cleanup.prepare(text, slug, config.get("figures/known_figures", {}))
+            return text
     return None
 
 
