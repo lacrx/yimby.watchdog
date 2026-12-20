@@ -24,7 +24,12 @@ try:
 except ImportError:
     lemon_grove = None
 
-EMPTY_PAGE = "<html><body><a href='/council/Index'>Council</a></body></html>"
+# The shape the live portal served on 2026-12-20 with nothing scheduled.
+EMPTY_PAGE = ("<html><body><div id=\"govstackEvents\"><a href='/council/Index'>Council</a>"
+              "<table><tr><td>No Events Available between Sunday, December 20, 2026 - "
+              "Monday, December 20, 2027</td></tr></table></div></body></html>")
+# A redesign the parser cannot read: it loads, but is not the empty portal.
+CHANGED_PAGE = "<html><body><div id='new-calendar'><a href='/events/2027-01-12'>Council</a></div></body></html>"
 
 
 class _Resp:
@@ -94,6 +99,18 @@ class TestEmptyListing(unittest.TestCase):
         with self.assertRaises(SystemExit) as cm:
             self._run(_Resp(status=403))
         self.assertEqual(cm.exception.code, 3)
+
+    def test_changed_page_with_no_parsed_meetings_fails(self):
+        self._seed(2)
+        with self.assertRaises(SystemExit) as cm:
+            self._run(_Resp(text=CHANGED_PAGE))
+        self.assertEqual(cm.exception.code, 3)
+
+    def test_detail_documents_found_on_lowercase_paths(self):
+        uuid = "f125d50e-fa80-404d-91f5-b51f0103aa47"
+        html = (f"<a href='/default/detail/2027-01-12-1800-Regular-Council/{uuid}'>Agenda</a>"
+                f"<a href='/council/Detail/2027-01-12-1800-Regular-Council/{uuid}'>Packet</a>")
+        self.assertEqual(len(lemon_grove._parse_detail(html, "")), 2)
 
     def test_detail_re_is_case_insensitive(self):
         html = "<a href='/Default/detail/2027-01-12-1800-Regular-Council'>Council</a>"
