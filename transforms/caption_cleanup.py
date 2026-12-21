@@ -64,6 +64,17 @@ def _board(title):
     return "commission" if t.startswith(("commission", "chair", "vice chair")) else "council"
 
 
+def _shape(word):
+    """A surname's consonant shape: leading vowels, then vowels, y and h dropped.
+
+    Captions keep the consonants of a name and lose its vowels: Keim comes out as
+    "Kime" (28 times after a title in Oceanside's captions) and "Akeem", which
+    difflib scores 0.5 and 0.67, under MIN_RATIO. All three reduce to "km".
+    """
+    w = re.sub(r"^[aeiou]+", "", word.lower())
+    return re.sub(r"[aeiouyh]", "", w)
+
+
 def fix_names(text, boards):
     if not boards:
         return text
@@ -77,7 +88,14 @@ def fix_names(text, boards):
             return m.group(0)
         best = max(lower, key=lambda s: difflib.SequenceMatcher(None, w, s).ratio())
         if difflib.SequenceMatcher(None, w, best).ratio() < MIN_RATIO:
-            return m.group(0)
+            # Fallback: the same consonant shape as exactly one name on the board,
+            # and a shape of at least two letters, so "Kim" for Keim but never a
+            # one-consonant word.
+            shape = _shape(w)
+            same = [s for s in lower if _shape(s) == shape]
+            if len(shape) < 2 or len(same) != 1:
+                return m.group(0)
+            best = same[0]
         return m.group(0)[:m.start(2) - m.start(0)] + lower[best]
     return TITLE_RE.sub(repl, text)
 
