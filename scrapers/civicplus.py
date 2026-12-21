@@ -36,6 +36,19 @@ from civic_utils import (
 )
 
 
+def year_windows(start_date, end_date):
+    """Split a range into windows of at most a year, newest first. AgendaCenter's
+    search returns about 100 rows whatever the range (Del Mar, 2026-12-21: 2020-2026
+    in one search gave 101 rows, all 2024 on; 2023 alone gave 110)."""
+    out = []
+    e = end_date
+    while e > start_date:
+        s = max(start_date, e - timedelta(days=365))
+        out.append((s, e))
+        e = s - timedelta(days=1)
+    return out
+
+
 def fetch_agenda_page(base_url, start_date, end_date):
     """Fetch AgendaCenter page filtered by date range."""
     url = f"{base_url}/AgendaCenter/Search"
@@ -143,8 +156,13 @@ def cmd_fetch(args):
     start_date = end_date - timedelta(days=365 * years)
 
     print(f"Fetching {cfg['name']} meetings (CivicPlus AgendaCenter)...")
-    html = fetch_agenda_page(base_url, start_date, end_date)
-    meetings = parse_agenda_page(html, base_url)
+    meetings = []
+    seen = set()
+    for s, e in year_windows(start_date, end_date):
+        for m in parse_agenda_page(fetch_agenda_page(base_url, s, e), base_url):
+            if m["meeting_id"] not in seen:
+                seen.add(m["meeting_id"])
+                meetings.append(m)
     print(f"  {len(meetings)} meetings found ({start_date.strftime('%Y-%m-%d')} to {end_date.strftime('%Y-%m-%d')})")
 
     new_count = 0
