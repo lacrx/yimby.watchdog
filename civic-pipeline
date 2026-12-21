@@ -367,6 +367,10 @@ while IFS='|' read -r SLUG PLATFORM NAME AGENCY_YEARS AGENCY_YEARS_F; do
         laserfiche)
             FETCH_CMD=(python3 scrapers/laserfiche.py fetch --agency "$SLUG" --years "$FETCH_YEARS_F")
             ;;
+        sd_cpg)
+            # Reads its own history_start and recent_days; no --years.
+            FETCH_CMD=(python3 scrapers/sd_cpg.py fetch --agency "$SLUG")
+            ;;
         *)
             log "  $NAME: unknown platform '$PLATFORM', skipping."
             ;;

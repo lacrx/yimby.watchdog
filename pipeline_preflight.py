@@ -341,7 +341,20 @@ def probe_lemon_grove_events(cfg):
     return True, f"OK ({detail_count} event links)"
 
 
+def probe_sd_cpg(cfg):
+    from scrapers import sd_cpg
+    resp = requests.get(sd_cpg.INDEX, timeout=PROBE_TIMEOUT,
+                        headers={"User-Agent": USER_AGENT})
+    if resp.status_code != 200:
+        return False, f"HTTP {resp.status_code}"
+    groups = sd_cpg.parse_index(resp.text)
+    if len(groups) < 30:
+        return False, f"index lists {len(groups)} groups (layout changed?)"
+    return True, f"OK ({len(groups)} groups)"
+
+
 PROBES = {
+    "sd_cpg": probe_sd_cpg,
     "legistar_html": probe_legistar_html,
     "legistar_odata": probe_legistar_odata,
     "escribe": probe_escribe,

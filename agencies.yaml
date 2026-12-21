@@ -431,6 +431,27 @@ agencies:
 
   # ── Regional / Transit ────────────────────────────────────────────
 
+  sd_cpg:
+    name: San Diego Community Planning Groups
+    region: central
+    # scrapers/sd_cpg.py: the 41 Council-recognized community planning groups and
+    # their Community Planners Committee. Advisory only (Council Policy 600-24),
+    # but they shape plan updates, appeal projects and lobby as a bloc.
+    platform: sd_cpg
+    base_url: https://www.sandiego.gov/planning/community-plans/cpg/agendas
+    # Minutes back to here (they hold the votes): ~1,800 PDFs of 1-3 pages.
+    history_start: 2020-01-01
+    # Agendas and other files: only this many days back (60% of the files, few votes).
+    recent_days: 90
+    # Fetch time budget; the phase is killed at 1800 s. The backfill resumes nightly.
+    max_seconds: 1500
+    cold_order: newest
+    # Most groups meet monthly; several pause in summer or December.
+    doc_stale_days: 45
+    bodies: []
+    deep_fetch: false
+    enabled: true
+
   nctd:
     name: North County Transit District
     region: transit

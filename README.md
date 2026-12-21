@@ -12,7 +12,7 @@ City councils make hundreds of decisions a year across dozens of meetings. Staff
 
 This stack does:
 
-1. **Scrapes** every meeting agenda, staff report, and attachment from 22 agencies across 16 platform types
+1. **Scrapes** every meeting agenda, staff report, and attachment from 23 agencies across 17 platform types
 2. **Fetches** building permits (eTRAKiT, ArcGIS) and planning projects, cross-referenced into unified housing project entities
 3. **Transcribes** meetings: the host's own captions where it publishes them (Granicus, Swagit, YouTube), Whisper otherwise
 4. **Extracts** structured records from every document (votes, motions, fiscal impacts, housing items, council positions) into machine-readable JSONL
@@ -238,7 +238,10 @@ Agencies in `agencies.yaml` fall into three operational tiers:
 | Forward-only | `forward_only: true` | Scrape + extract, but only for meetings after `enabled_date`. No backfill. |
 | Tally-only | `tally_only: true` | Scrape only (for cost projection). No extraction. |
 
-Currently: 22 agencies enabled, 14 with extraction, 8 tally-only.
+Currently: 23 agencies enabled, 15 with extraction, 8 tally-only. One of the 23,
+`sd_cpg`, is San Diego's 41 community planning groups and their Community Planners
+Committee, read by `scrapers/sd_cpg.py`: minutes back to `history_start`, agendas and
+other files for the last `recent_days`.
 
 ## Forking This
 
