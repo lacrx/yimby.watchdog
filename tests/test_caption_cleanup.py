@@ -45,6 +45,16 @@ class Names(unittest.TestCase):
         self.assertEqual(cc.fix_names("council member figureroa um", self.names), "council member Figueroa um")
         self.assertEqual(cc.fix_names("Deputy Mayor kim, thank you", self.names), "Deputy Mayor Keim, thank you")
 
+    def test_same_consonant_shape(self):
+        # Under MIN_RATIO by spelling, but the one council name shaped "km" or "ws".
+        for said in ["Akeem", "kime", "kaim", "kyme"]:
+            self.assertEqual(cc.fix_names(f"Deputy Mayor {said} and", self.names),
+                             "Deputy Mayor Keim and")
+        self.assertEqual(cc.fix_names("council member wishes", self.names), "council member Weiss")
+        # A shape no name has, or a one-letter shape, is left alone.
+        self.assertEqual(cc.fix_names("council member Delgado", self.names), "council member Delgado")
+        self.assertEqual(cc.fix_names("council member ohio", self.names), "council member ohio")
+
     def test_left_alone(self):
         for t in ["Mayor is here", "council member not", "we did not vote", "kim said",
                   "council member Weiss", "Commissioner Delgado", "thank you Mr Kim"]:
