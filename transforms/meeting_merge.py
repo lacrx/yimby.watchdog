@@ -36,6 +36,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 from civic_utils import all_docs_dirs, all_meetings_dirs, normalize_date
+from transforms import quote_links
 
 DATA_DIR = REPO_ROOT / "data"
 STRUCTURED_DIR = DATA_DIR / "structured"
@@ -573,6 +574,7 @@ def merge_records(meeting_id, records, doc_dates=None, roster_index=None):
     all_positions = []
     all_comments = []
     all_quotes = []
+    quote_link_list = []  # {quote, seconds, url}: where a transcript quote was said
     bodies = set()
     agencies = []
     doc_types = set()
@@ -640,6 +642,7 @@ def merge_records(meeting_id, records, doc_dates=None, roster_index=None):
                              if not (isinstance(p, dict) and p.get("item_id") in recap_ids)]
             all_positions.extend(positions)
             all_quotes.extend(r.get("key_quotes", []))
+            quote_link_list.extend(quote_links.links(r, DATA_DIR))
 
         # Housing, fiscal, legal always included — historical context is relevant
         all_housing.extend(r.get("housing_items", []))
@@ -700,6 +703,7 @@ def merge_records(meeting_id, records, doc_dates=None, roster_index=None):
         "council_positions": all_positions,
         "public_comments": all_comments,
         "key_quotes": all_quotes,
+        "key_quote_links": _dedup(quote_link_list),
         "fact_check": _sum_fact_checks(records),
         "procedural_only": len(all_votes) + len(heard_extra) == 0 and len(all_housing) == 0 and len(all_fiscal) == 0,
     }
