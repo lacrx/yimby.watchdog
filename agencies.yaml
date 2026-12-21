@@ -349,22 +349,23 @@ agencies:
     # Granicus gives the clips (video, captions); documents come from OnBase.
     views: [3, 8, 11, 12, 16, 24, 47, 49, 51, 52, 53, 54, 58, 64]
     onbase:
-      # scrapers/onbase.py: Council from 2009, committees from 2017-09. It backfills
-      # newest first inside max_seconds per run and resumes where it stopped.
+      # scrapers/onbase.py: OnBase holds Council from 2009 and committees from
+      # 2017-09; we read back to history_start. It backfills newest first inside
+      # max_seconds per run and resumes where it stopped.
       sites: [211agendaonlinecouncil, 211agendaonlinecomm]
       # The fetch phase is killed at 1800 s; this plus sd_planning's 300 s fits.
       max_seconds: 1200
       # Item attachments (staff reports, resolutions, slides) from this date on.
-      # A Council meeting has up to ~220 of them (2026-12-15: 221, 300 MB); all of
-      # them since 2009 would be ~250 GB and decades of extraction. Every meeting
-      # still gets its agenda, minutes and results summary.
+      # A Council meeting has up to ~220 of them (2026-12-15: 221, 300 MB).
       attachments_since: 2020-01-01
-    history_start: 2009-01-01
+    # 2020 on is enough for most questions (Thomas, 2026-12-20). Bounds OnBase,
+    # the Granicus clips and the Planning Commission lists alike.
+    history_start: 2020-01-01
     # The Planning Commission is in neither OnBase nor (after 2025-07) Granicus:
     # scrapers/sd_planning.py reads its sandiego.gov document lists.
     planning_commission: true
     # Newest first in the cold extraction queue: its history is ~10x any other
-    # agency's, so oldest first would sit on 2009 for years.
+    # agency's, so oldest first would sit on 2020 for months.
     cold_order: newest
     # OnBase item attachments (<mid>-p<publishId>-*) wait for the cold run; the
     # hot run takes the agenda, minutes, summary and transcript.

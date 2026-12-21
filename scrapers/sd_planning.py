@@ -101,8 +101,9 @@ def parse_page(html, kind, page_url=BASE):
     return out
 
 
-def fetch(slug, state, deadline):
-    """Download new Planning Commission documents until `deadline`. Returns documents added."""
+def fetch(slug, state, deadline, since=""):
+    """Download new Planning Commission documents dated `since` (YYYY-MM-DD) or later,
+    until `deadline`. Returns documents added."""
     data_dir = agency_data_dir(slug)
     docs_dir, meetings_dir = data_dir / "documents", data_dir / "meetings"
     docs_dir.mkdir(parents=True, exist_ok=True)
@@ -118,6 +119,7 @@ def fetch(slug, state, deadline):
             got = parse_page(r.text, kind, url)
             found += len(got)
             rows += [(d, kind, u, t) for d, u, t in got]
+    rows = [r for r in rows if r[0] >= since]
     rows.sort(key=lambda r: r[0], reverse=True)  # newest first under the time budget
     for iso, kind, url, text in rows:
         if time.time() > deadline:
@@ -159,12 +161,14 @@ def main():
     if args.command != "fetch":
         p.print_help()
         return
-    from civic_utils import rebuild_doc_index
+    from civic_utils import load_agencies, rebuild_doc_index
     data_dir = agency_data_dir(args.agency)
     state_file = data_dir / "state.json"
     state = load_json(state_file) or {"meetings": {}}
+    cfg = load_agencies(enabled_only=False)[args.agency]
     try:
-        fetch(args.agency, state, time.time() + args.max_seconds)
+        fetch(args.agency, state, time.time() + args.max_seconds,
+              str(cfg.get("history_start") or ""))
     finally:
         save_json(state_file, state)
         rebuild_doc_index(args.agency, state, data_dir / "documents")

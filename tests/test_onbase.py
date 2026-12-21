@@ -79,6 +79,22 @@ class PlanningTest(unittest.TestCase):
                           ("2021-12-16", "r2.pdf")])
 
 
+    def test_fetch_honours_history_start(self):
+        import tempfile
+        from unittest import mock
+        page = mock.Mock(text=PC)
+        page.raise_for_status = lambda: None
+        sess = mock.Mock(headers={})
+        sess.get.return_value = page
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.object(sd_planning, "agency_data_dir", lambda s: Path(d)), \
+                mock.patch.object(sd_planning.http, "session", lambda: sess), \
+                mock.patch.object(sd_planning, "download_pdf", return_value=False) as dl:
+            sd_planning.fetch("san_diego", {}, float("inf"), "2020-01-01")
+            urls = {c.args[0].rsplit("/", 1)[-1] for c in dl.call_args_list}
+        self.assertEqual(urls, {"r2.pdf"})
+
+
 class PermitsTest(unittest.TestCase):
     def test_housing_type(self):
         self.assertEqual(sd_permits.housing_type("Building Permit", 40, 0), "BLD MULTI FAMILY")

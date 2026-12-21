@@ -900,7 +900,8 @@ def cmd_fetch(args):
     if cfg.get("planning_commission"):
         import sd_planning
         try:
-            doc_count += sd_planning.fetch(slug, state, time.time() + 300)
+            doc_count += sd_planning.fetch(slug, state, time.time() + 300,
+                                           str(cfg.get("history_start") or ""))
         except Exception as e:
             onbase_error = onbase_error or e
             print(f"ERROR: Planning Commission fetch failed: {type(e).__name__}: {e}")
