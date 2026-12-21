@@ -367,6 +367,9 @@ agencies:
     # The Planning Commission is in neither OnBase nor (after 2025-07) Granicus:
     # scrapers/sd_planning.py reads its sandiego.gov document lists.
     planning_commission: true
+    # Planning Commission, Hearing Officer and Historical Resources Board videos
+    # from the city's YouTube hearings channel: scrapers/sd_hearings.py.
+    youtube_hearings: true
     # Newest first in the cold extraction queue: its history is ~10x any other
     # agency's, so oldest first would sit on 2020 for months.
     cold_order: newest
