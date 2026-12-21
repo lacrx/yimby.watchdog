@@ -55,6 +55,21 @@ def vote(item, result, item_id=None):
     return {"item_id": item_id, "item": item, "result": result, "yes": [], "no": [], "abstain": []}
 
 
+class Seated(unittest.TestCase):
+    def test_name_not_on_body_then_is_flagged(self):
+        import datetime as dt
+        from transforms.meeting_merge import seated
+        index = {("Encinitas", "City Council"): [
+            (dt.date(2026, m, 1), {"ehlers", "lyndes", "shaffer"}) for m in (9, 10, 11)]}
+        roster = seated(index, "Encinitas", ["City Council"], "2026-12-09")
+        v = {**vote("Consent calendar", "approved 3-0"), "yes": ["Ehlers", "Lyons", "Lefkowitz"]}
+        # A public speaker (Lefkowitz) and a misheard member ("Lyons" for Lyndes) are both flagged.
+        extra = reconcile_votes([], [v], roster=roster)
+        self.assertEqual(extra[0]["_unverified"], ["not seated then: lefkowitz, lyons"])
+        # Too few minutes nearby: no roster, no flag.
+        self.assertIsNone(seated(index, "Encinitas", ["City Council"], "2028-01-01"))
+
+
 class Reconcile(unittest.TestCase):
     def test_heard_vote_confirms_clerk(self):
         clerk = [vote("Consent Calendar Items 5-10, 12-17", "approved 5-0"),
