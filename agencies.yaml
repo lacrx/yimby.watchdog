@@ -351,6 +351,9 @@ agencies:
     # The Planning Commission is in neither OnBase nor (after 2025-07) Granicus:
     # scrapers/sd_planning.py reads its sandiego.gov document lists.
     planning_commission: true
+    # The Housing Commission board's agendas, staff reports and minutes from
+    # sdhc.org (behind Cloudflare; curl_cffi passes): scrapers/sdhc.py.
+    housing_commission: true
     # Planning Commission, Hearing Officer and Historical Resources Board videos
     # from the city's YouTube hearings channel: scrapers/sd_hearings.py.
     youtube_hearings: true

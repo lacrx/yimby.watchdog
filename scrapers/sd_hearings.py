@@ -8,13 +8,12 @@ The city streams these on its "City of San Diego Public Hearings" channel
 Planning Commission video after 2025-07 and never had the other two. Each video
 is put on a meeting row as `video_url`, and fetch_captions takes the free
 automatic captions from there, as it does for Oceanside. The Housing Commission
-(SDHC, a city agency with its own board) streams on its own channel; its website
-is behind a Cloudflare check, so its agendas are not fetched.
+(SDHC, a city agency with its own board) streams on its own channel; its agendas
+and minutes come from sdhc.org through scrapers/sdhc.py, onto the same rows.
 
 Rows: Planning Commission joins sd_planning's `sdpc-<yyyymmdd>` (its agendas and
 minutes); the Hearing Officer is `sdho-<yyyymmdd>` and the Historical Resources
-Board `sdhrb-<yyyymmdd>` and the Housing Commission `sdhc-<yyyymmdd>`, video only
-for now. The date is read from the title
+Board `sdhrb-<yyyymmdd>` and the Housing Commission `sdhc-<yyyymmdd>`. The date is read from the title
 ("Planning Commission Meeting of November 5, 2026"); a title with no date (a
 workshop) is skipped.
 """
