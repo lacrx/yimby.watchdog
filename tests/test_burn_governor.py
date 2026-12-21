@@ -9,7 +9,11 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import burn_governor as bg
-from transforms import extract_structured as es
+import config
+
+# extract_structured reads config at import; CI has no config.local.yaml or SSM.
+with mock.patch.object(config, "_load", return_value={}):
+    from transforms import extract_structured as es
 
 PT = bg.PT
 # Friday 11:00 resets. A Tuesday 02:00 is 87 hours in, 81 hours to go.
