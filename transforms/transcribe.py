@@ -157,15 +157,15 @@ def get_audio_duration_seconds(audio_path):
 
 
 def split_audio(audio_path, max_size=WHISPER_MAX_FILE_SIZE):
-    """Split audio into chunks if over Whisper's 25MB limit."""
+    """[(chunk path, start second)] under Whisper's 25MB limit."""
     file_size = audio_path.stat().st_size
     if file_size <= max_size:
-        return [audio_path]
+        return [(audio_path, 0)]
 
     duration = get_audio_duration_seconds(audio_path)
     if not duration:
         print(f"  Cannot determine duration for splitting")
-        return [audio_path]
+        return [(audio_path, 0)]
 
     chunk_duration = int(duration * (max_size / file_size) * 0.8)  # 20% safety margin
     chunks = []
@@ -186,11 +186,11 @@ def split_audio(audio_path, max_size=WHISPER_MAX_FILE_SIZE):
                 capture_output=True, timeout=120,
             )
         if chunk_path.exists() and chunk_path.stat().st_size > 0:
-            chunks.append(chunk_path)
+            chunks.append((chunk_path, offset))
         offset += chunk_duration
         idx += 1
 
-    return chunks if chunks else [audio_path]
+    return chunks if chunks else [(audio_path, 0)]
 
 
 def transcribe_audio(audio_path):
@@ -210,7 +210,7 @@ def transcribe_audio(audio_path):
     chunks = split_audio(audio_path)
     full_transcript = []
 
-    for i, chunk in enumerate(chunks):
+    for i, (chunk, chunk_start) in enumerate(chunks):
         if len(chunks) > 1:
             print(f"  Transcribing chunk {i+1}/{len(chunks)}...")
         else:
@@ -243,8 +243,9 @@ def transcribe_audio(audio_path):
         if hasattr(response, "segments"):
             for seg in response.segments:
                 full_transcript.append({
-                    "start": seg.start + (i * len(chunks)),
-                    "end": seg.end + (i * len(chunks)),
+                    # Whisper's times restart at 0 in each chunk.
+                    "start": seg.start + chunk_start,
+                    "end": seg.end + chunk_start,
                     "text": seg.text,
                 })
         elif hasattr(response, "text"):
