@@ -125,6 +125,16 @@ class ColdOrderTest(unittest.TestCase):
         self.assertEqual([f.name for _, f in got],
                          ["a.txt", "obcc-7000-agenda.txt", "b.txt", "obcc-999-agenda.txt", "x.txt"])
 
+    def test_transcripts_take_turns(self):
+        import extract_structured as ex
+        doc = ("doc", Path("/d/oceanside/documents/a.txt"))
+        t = [("san_diego", Path(f"/t/clip-{i}-transcript.txt")) for i in (3, 2, 1)]
+        got = ex.interleave_cold([doc], {}, {"a.txt": "2020-01-01"}, t)
+        self.assertEqual([f.name for _, f in got],
+                         ["clip-3-transcript.txt", "a.txt", "clip-2-transcript.txt",
+                          "clip-1-transcript.txt"])
+        self.assertEqual(got[0][0], "transcript")
+
 
 class MergeTest(unittest.TestCase):
     def test_same_meeting_joins_clip(self):
