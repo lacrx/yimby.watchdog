@@ -34,14 +34,15 @@ sys.path.insert(0, str(REPO_ROOT))
 from civic_utils import (all_docs_dirs, all_meetings_dirs, load_json, agency_data_dir,
                          agency_docs_dir, load_agencies, claude_p_command,
                          failure_entry, report_exception, report_failure,
-                         _agency_from_path, normalize_date)
+                         _agency_from_path, normalize_date, DATA_DIR)
 from transforms.triage import predict_relevance, is_numeric_chunk, numeric_ratio
 from transforms.decision_gate import Gate
 from transforms.fact_check import check_record
 from transforms import caption_cleanup, caption_context
 import config
 
-DATA_DIR = REPO_ROOT / "data"
+# DATA_DIR comes from civic_utils, so WATCHDOG_DATA_DIR moves transcripts and
+# extractions along with the documents.
 TRANSCRIPTS_DIR = DATA_DIR / "transcripts"
 STRUCTURED_DIR = DATA_DIR / "structured"
 
