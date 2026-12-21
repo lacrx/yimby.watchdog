@@ -380,7 +380,7 @@ yimby.watchdog/
 │   ├── export_parquet.py       # Parquet export for DuckDB
 │   ├── split_packets.py        # eScribe packet splitter
 │   ├── fetch_captions.py       # Free host captions (runs before Whisper)
-│   ├── transcribe.py           # Whisper API transcription
+│   ├── transcribe.py           # Billed Whisper API; by hand, needs --paid
 │   ├── transcribe_local.py     # Local faster-whisper transcription
 │   └── triage.py               # Document relevance filter
 ├── scripts/

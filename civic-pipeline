@@ -28,6 +28,7 @@ export PATH="$HOME/.local/bin:$PATH"
 source .venv/bin/activate
 [ -f .env ] && set -a && source .env && set +a
 unset ANTHROPIC_API_KEY  # extraction uses claude -p via subscription, not paid API
+unset OPENAI_API_KEY     # no billed Whisper from the pipeline; transcription is local
 
 # ── Unattended claude -p auth ──
 # By default claude -p uses the interactive sign-in in ~/.claude, which expires:
@@ -226,15 +227,10 @@ case "$MODE" in
     *) echo "Usage: civic-pipeline <full|hybrid|local> [--deep] [--force] [--years N] [--transcribe] [--extract-until H]"
        echo ""
        echo "Modes:"
-       echo "  full              — Claude API + Whisper API (bulk, ~\$44/full-run)"
-       echo "  hybrid            — claude -p + Whisper API (daily, ~\$0.90/meeting transcription only)"
-       echo "  local             — claude -p + faster-whisper (zero API cost)"
+       echo "  full              — Claude API, faster-whisper"
+       echo "  hybrid            — claude -p, faster-whisper"
+       echo "  local             — claude -p, faster-whisper (zero API cost)"
        exit 1 ;;
-esac
-
-case "$MODE" in
-    full)          ;; # Whisper API
-    hybrid|local)  ;; # faster-whisper
 esac
 
 # Every record this run writes carries this id, so a night's failures can be
@@ -515,7 +511,8 @@ fi
 # ── 1e: Transcribe audio (if enabled) ──
 # Only transcribe high-priority meetings by default (City Council, Planning Commission,
 # or meetings with housing/zoning keyword hits in agenda text).
-# Full/hybrid modes use Whisper API (~$0.006/min); local uses faster-whisper (free).
+# Every mode uses faster-whisper (free). The paid Whisper API is never called from
+# here; transforms/transcribe.py needs --paid and is run by hand only.
 if [ -n "$TRANSCRIBE" ]; then
     if [ ! -f data/transcribe-batch.json ]; then
         log "  No data/transcribe-batch.json found. Skipping transcription."
@@ -540,18 +537,9 @@ print(f'  {len(high)} high-priority meetings to transcribe')
         log "  Transcribing $BATCH_COUNT meetings"
         if [ "$BATCH_COUNT" -gt 0 ] 2>/dev/null; then
             TRANSCRIBE_OK=true
-            case "$MODE" in
-                full|hybrid)
-                    log "  Transcribing with Whisper API..."
-                    python3 transforms/transcribe.py --batch "$BATCH_FILE" \
-                        >> data/transcribe.log 2>&1 || TRANSCRIBE_OK=false
-                    ;;
-                local)
-                    log "  Transcribing with faster-whisper (local)..."
-                    python3 transforms/transcribe_local.py batch "$BATCH_FILE" \
-                        >> data/transcribe.log 2>&1 || TRANSCRIBE_OK=false
-                    ;;
-            esac
+            log "  Transcribing with faster-whisper (local)..."
+            python3 transforms/transcribe_local.py batch "$BATCH_FILE" \
+                >> data/transcribe.log 2>&1 || TRANSCRIBE_OK=false
             if [ "$TRANSCRIBE_OK" = true ]; then
                 log "Transcription done."
             else
