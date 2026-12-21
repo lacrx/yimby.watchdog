@@ -23,9 +23,15 @@ meeting id; committee clips are matched by date and body words.
 
 Called from granicus.py for an agency with an `onbase:` block (see
 agencies.yaml). Search results stop at about 70 meetings, so it searches one
-month at a time: the recent months every run, then older months, newest first,
-until its time budget is spent. state["onbase"][site]["backfilled_to"] is the
-oldest month done.
+month at a time: the recent months every run, then older months, newest first.
+state["onbase"][site]["backfilled_to"] is the oldest month done.
+
+Two passes. First the meeting's own records (agenda, minutes, results summary)
+for every month, with at most RECORDS_SHARE of the budget. Then item attachments,
+newest meeting first across both sites, with what is left. Until 2026-12-21 one
+pass did both, and a recent Council meeting's ~220 attachments spent the budget
+before any older month was searched: after two runs backfilled_to was still
+unset and only 30 meetings were on disk.
 """
 
 import argparse
@@ -56,6 +62,7 @@ SITES = {
 }
 RECENT_DAYS = 120   # re-searched every run: minutes post weeks after a meeting
 ITEMS_FINAL_DAYS = 7
+RECORDS_SHARE = 0.6  # of the budget, at most, for the records pass
 SEARCH_SPLIT = 60   # a month returning this many rows may be truncated: split it
 # Rows that are not a body's meeting record: letters from the public compiled
 # into one PDF, often hundreds of pages, and nothing the city decided.
@@ -159,10 +166,12 @@ class Site:
 
 
 def fetch_meeting(site, row, slug, docs_dir, meetings_dir, state, deadline=float("inf"),
-                  attachments_since=""):
+                  attachments_since="", items=True):
     """Write one meeting's row and download its documents. Returns documents added.
 
-    Stops at `deadline` without marking the items done, so the next run resumes.
+    With items=False only the agenda, minutes and summary; attachments wait for
+    fetch_items. Stops at `deadline` without marking the items done, so the next
+    run resumes.
     """
     mid = f"{site.prefix}-{row['id']}"
     y, mo, d = row["date"].split("-")
@@ -183,6 +192,17 @@ def fetch_meeting(site, row, slug, docs_dir, meetings_dir, state, deadline=float
         if not dest.exists() and download_pdf(site.doc_url(row["id"], DOC_TYPES[kind]), dest):
             extract_text(dest)
             added += 1
+    entry["fetched"] = datetime.now().isoformat(timespec="seconds")
+    if items:
+        added += fetch_items(site, row["id"], row["date"], docs_dir, entry, deadline, attachments_since)
+    return added
+
+
+def fetch_items(site, row_id, row_date, docs_dir, entry, deadline=float("inf"), attachments_since=""):
+    """Download one meeting's item attachments. Returns documents added."""
+    mid = f"{site.prefix}-{row_id}"
+    row = {"id": row_id, "date": row_date}
+    added = 0
     if not entry.get("items_done") and row["date"] >= attachments_since:
         complete = True
         for item in parse_items(site.get("Meetings/ViewMeetingAgenda", meetingId=row["id"], type="agenda")):
@@ -201,8 +221,24 @@ def fetch_meeting(site, row, slug, docs_dir, meetings_dir, state, deadline=float
         # Re-walking every recent meeting's item pages each night took half the budget.
         if complete and row["date"] < (date.today() - timedelta(days=ITEMS_FINAL_DAYS)).isoformat():
             entry["items_done"] = True
-    entry["fetched"] = datetime.now().isoformat(timespec="seconds")
     return added
+
+
+def items_queue(state, prefixes, attachments_since):
+    """[(iso date, prefix, OnBase id)] of meetings whose attachments are not done, newest first."""
+    out = []
+    for mid, e in (state.get("meetings") or {}).items():
+        prefix, _, num = mid.partition("-")
+        if prefix not in prefixes or not num.isdigit() or not isinstance(e, dict) or e.get("items_done"):
+            continue
+        try:
+            mo, d, y = str(e.get("date") or "").split("/")
+            iso = f"{int(y):04d}-{int(mo):02d}-{int(d):02d}"
+        except ValueError:
+            continue
+        if iso >= attachments_since:
+            out.append((iso, prefix, num))
+    return sorted(out, reverse=True)
 
 
 def fetch(slug, cfg, state, deadline):
@@ -220,10 +256,11 @@ def fetch(slug, cfg, state, deadline):
     attachments_since = str(cfg["onbase"].get("attachments_since") or "")
     seen = added = searched = found = 0
     names = cfg["onbase"].get("sites", list(SITES))
+    records_deadline = time.time() + max(0, deadline - time.time()) * RECORDS_SHARE
     for i, name in enumerate(names):
         # Each site gets an even share of what is left, so the council site's
         # 17-year backfill cannot starve the committee site.
-        site_deadline = time.time() + max(0, deadline - time.time()) / (len(names) - i)
+        site_deadline = time.time() + max(0, records_deadline - time.time()) / (len(names) - i)
         site = Site(name, session)
         st = state.setdefault("onbase", {}).setdefault(name, {})
         floor = max(SITES[name][1], floor_cfg)
@@ -246,7 +283,7 @@ def fetch(slug, cfg, state, deadline):
                 if SKIP_TITLE.search(row["name"]):
                     continue
                 n = fetch_meeting(site, row, slug, docs_dir, meetings_dir, state, site_deadline,
-                                  attachments_since)
+                                  attachments_since, items=False)
                 seen += 1
                 added += n
                 if n:
@@ -257,6 +294,24 @@ def fetch(slug, cfg, state, deadline):
             # A whole month is done. The recent months are redone every run anyway.
             if start < recent_from and start.strftime("%Y-%m") < (st.get("backfilled_to") or "9999"):
                 st["backfilled_to"] = start.strftime("%Y-%m")
+    # Attachments with the rest of the budget, newest meeting first on either site.
+    sites = {SITES[n][0]: Site(n, session) for n in names}
+    items_left = 0
+    for iso, prefix, num in items_queue(state, set(sites), attachments_since):
+        if time.time() > deadline:
+            items_left += 1
+            continue
+        entry = state["meetings"][f"{prefix}-{num}"]
+        try:
+            n = fetch_items(sites[prefix], num, iso, docs_dir, entry, deadline, attachments_since)
+        except Exception as e:  # one meeting's bad item page must not end the pass
+            print(f"  {prefix}-{num} attachments: {type(e).__name__}: {e}")
+            continue
+        added += n
+        if n:
+            print(f"  {iso} {prefix}-{num}: {n} attachments")
+    if items_left:
+        print(f"  attachments: {items_left} meetings left for the next run")
     link_clips(meetings_dir, cfg.get("base_url", ""), session)
     print(f"OnBase: {seen} meetings checked, {added} documents added")
     if searched and not found:
