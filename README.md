@@ -146,6 +146,7 @@ Local cron:
 | 1:00 AM daily | Full pipeline: scrape all, permits, status refresh, merge + rollup, hot + cold extraction until 4:00 |
 | 6:00 PM Tue-Fri | Evening catch (`--hot-only`): scrape + recent-meeting extraction (agendas often posted afternoon before meetings) |
 | 4:17, 8:17, 11:17, 14:17, 21:17 | `escribe-sweep`: retry Cloudflare-blocked eScribe downloads |
+| every 15 min, 1-6 AM and Fri 6-11 AM | `burn-governor`: spend unused weekly plan allowance on the cold backlog, two shards at once, only while usage is behind pace. Decisions in `data/pipeline/burn-governor.jsonl` |
 
 ### Cron Setup
 
@@ -153,6 +154,8 @@ Local cron:
 0 1 * * * cd ~/repos/yimby.watchdog && ./civic-pipeline local --deep --extract-until 4 >> data/pipeline-cron.log 2>&1
 0 18 * * 2-5 cd ~/repos/yimby.watchdog && ./civic-pipeline local --deep --hot-only >> data/pipeline-cron.log 2>&1
 17 4,8,11,14,21 * * * cd ~/repos/yimby.watchdog && ./escribe-sweep >> data/escribe-sweep.log 2>&1
+5-59/15 1-5 * * * cd ~/repos/yimby.watchdog && ./burn-governor >> data/burn-governor.log 2>&1
+5-59/15 6-10 * * 5 cd ~/repos/yimby.watchdog && ./burn-governor >> data/burn-governor.log 2>&1
 ```
 
 ### Unattended auth for `claude -p`
@@ -345,6 +348,7 @@ Every stage follows the same rules so failures are visible instead of silent:
 yimby.watchdog/
 ├── civic-pipeline              # Bash orchestrator (manual/local runs)
 ├── escribe-sweep               # Cron: retry Cloudflare-blocked eScribe downloads
+├── burn-governor               # Cron: cold backlog on unused plan allowance (burn_governor.py)
 ├── civic_utils.py              # Shared utilities (PDF, text, agency helpers)
 ├── config.py                   # SSM/YAML config loader
 ├── config.local.yaml           # Local dev config (gitignored)
