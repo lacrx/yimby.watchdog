@@ -31,7 +31,7 @@ from civic_utils import (
     download_pdf, extract_text, save_json, load_json,
     load_agencies, agency_data_dir, make_meeting_id,
     cmd_list_meetings, rebuild_doc_index, log_discovery,
-    meeting_needs_recheck,
+    meeting_needs_recheck, log_failure,
 )
 
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
@@ -447,6 +447,16 @@ def cmd_fetch(args):
 
         print(f"    {meeting_count} meetings")
         time.sleep(0.5)
+
+    if cfg.get("cms_action_agendas"):
+        # Carlsbad: the clerk's action agendas are on the city site, not Swagit.
+        import carlsbad
+        try:
+            doc_count += carlsbad.fetch_records(docs_dir, meetings_dir)
+        except Exception as e:
+            print(f"ERROR: action agendas: {type(e).__name__}: {e}")
+            log_failure(slug, f"{cfg.get('name', slug)} action agendas", platform="carlsbad_cms",
+                        url=carlsbad.BASE_URL, msg=f"{type(e).__name__}: {str(e)[:200]}")
 
     state["last_fetch"] = datetime.now().isoformat()
     rebuild_doc_index(slug, state, docs_dir)

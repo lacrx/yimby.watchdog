@@ -53,9 +53,17 @@ DATE_PATTERNS = [
      ["%B %d, %Y", "%B %d %Y"]),
     (r"(\d{1,2}-\d{1,2}-\d{4})", ["%m-%d-%Y"]),
 ]
+# The CMS has written folder titles as "Nov. 17, 2026" and "Dec. 8. 2026" since 2026.
+ABBR_DATE = re.compile(r"\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sept?|Oct|Nov|Dec)[a-z]*\.?\s+(\d{1,2})[.,]?\s+(\d{4})", re.I)
 
 
 def parse_date(text):
+    m = ABBR_DATE.search(text)
+    if m:
+        try:
+            return datetime.strptime(f"{m.group(1)[:3]} {m.group(2)} {m.group(3)}", "%b %d %Y")
+        except ValueError:
+            pass
     for pattern, fmts in DATE_PATTERNS:
         m = re.search(pattern, text, re.I)
         if m:
@@ -183,6 +191,45 @@ def parse_folder_pdfs(html):
         docs.append({"url": href, "type": doc_type, "name": text})
 
     return docs
+
+
+def fetch_records(docs_dir, meetings_dir, path="/city-hall/meetings-agendas", body="City Council"):
+    """Council action agendas and minutes from the CMS folders, onto Swagit's meeting rows.
+
+    Why (2026-12-21): Carlsbad moved to Swagit in 2026-08 (video, agendas), and
+    this scraper stopped running, so the action agenda (the clerk's vote record,
+    extracted as minutes) stopped arriving: 28 on disk, the last from July. The
+    CMS page lists about the last 14 Council folders. A folder is filed under
+    the Swagit row of the same date; a date with no row yet waits for one.
+    Closed sessions are skipped: they report out, they do not vote in public.
+    Returns documents added.
+    """
+    added = 0
+    for meeting in parse_folder_links(fetch_page(path)):
+        if "closed session" in meeting["title"].lower():
+            continue
+        mid = meeting_id(body, meeting["date"])
+        if not (meetings_dir / mid / "meeting.json").exists():
+            continue
+        try:
+            docs = parse_folder_pdfs(fetch_page(meeting["folder_path"]))
+        except Exception as e:
+            print(f"    {mid}: folder failed: {e}")
+            continue
+        for doc in docs:
+            if doc["type"] not in ("action_agenda", "minutes"):
+                continue
+            safe_name = re.sub(r'[^\w\s\-.]', '', doc["name"])
+            safe_name = re.sub(r'\s+', '_', safe_name).strip('_')[:60]
+            dest = docs_dir / f"{mid}-{doc['type']}-{safe_name}.pdf"
+            if dest.exists():
+                continue
+            url = f"{BASE_URL}{doc['url']}" if doc["url"].startswith("/") else doc["url"]
+            if curl_download(url, dest, referer=meeting["folder_path"]) and extract_text(dest):
+                added += 1
+                print(f"    {mid}: {doc['name'][:60]}")
+            time.sleep(0.5)
+    return added
 
 
 def cmd_fetch(args):
