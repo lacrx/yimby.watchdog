@@ -371,11 +371,17 @@ _ABSTAIN = re.compile(r"\d+\s*[-–]\s*\d+\s*[-–]\s*(\d+)")
 
 
 def _counts_agree(clerk_vote, ht, ct):
-    """A chair reading "5-0-2" aloud often says "5-2": abstentions heard as noes still agree."""
+    """Whether a heard count can be the clerk's count.
+
+    A chair announcing "five yes, one abstain" is often extracted as "5-1".
+    Oceanside's minutes put abstentions and absences together in the third
+    number ("5-0-2": one abstain, one absent), so a heard count agrees when
+    the ayes match and the extra noes fit inside that third number.
+    """
     if not ht or not ct or ht == ct:
         return True
     m = _ABSTAIN.search(str(clerk_vote.get("result") or ""))
-    return bool(m) and ht == (ct[0], ct[1] + int(m.group(1)))
+    return bool(m) and ht[0] == ct[0] and ct[1] <= ht[1] <= ct[1] + int(m.group(1))
 _ITEM_NO = re.compile(r"\bitems?[\s-]*(?:no\.?\s*)?(\d{1,2}[a-z]?)(?:\s*(?:-|–|through|to)\s*(\d{1,2}))?", re.I)
 _STOP = set("the and for with from that this approval approve adopt adoption resolution "
             "ordinance city council item items agreement amount".split())

@@ -82,7 +82,15 @@ class Reconcile(unittest.TestCase):
                  vote("Item 4: Coastal permit", "approved 3-0-3", "item-4")]
         reconcile_votes(clerk, [vote("Minutes", "approved 5-2", "item-3"),
                                 vote("Coastal permit", "approved 3-1", "item-4")])
-        self.assertEqual([c["_heard"] for c in clerk], ["agrees", "says 3-1"])
+        self.assertEqual([c["_heard"] for c in clerk], ["agrees", "agrees"])
+
+    def test_abstain_and_absent_share_the_third_number(self):
+        # Oceanside PC 2025-08-11: minutes "5-0-2" (1 abstain, 1 absent); chair said "five yes, one abstain".
+        clerk = [vote("Approval of minutes", "approved 5-0-2", "item-3"),
+                 vote("Item 5: nomination", "approved 6-0-1", "item-5")]
+        reconcile_votes(clerk, [vote("Minutes", "approved 5-1", "item-3"),
+                                vote("Nomination", "approved 5-0-1", "item-5")])
+        self.assertEqual([c["_heard"] for c in clerk], ["agrees", "says 5-0"])
 
     def test_amendment_pairs_by_count(self):
         clerk = [vote("Item 16: Approve plan", "approved 5-0", "item-16"),
