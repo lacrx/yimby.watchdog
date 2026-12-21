@@ -908,6 +908,19 @@ def cmd_fetch(args):
             civic_utils.log_failure(slug, f"{cfg['name']} Planning Commission fetch",
                                     platform="drupal", url=sd_planning.BASE,
                                     msg=f"{type(e).__name__}: {str(e)[:200]}")
+    if cfg.get("housing_commission"):
+        import sdhc
+        try:
+            # The phase is killed at 1800 s: take what is left, keep 60 s to save state.
+            left = 1740 - (time.time() - started)
+            doc_count += sdhc.fetch(slug, state, time.time() + max(30, min(240, left)),
+                                    str(cfg.get("history_start") or ""))
+        except Exception as e:
+            onbase_error = onbase_error or e
+            print(f"ERROR: Housing Commission fetch failed: {type(e).__name__}: {e}")
+            civic_utils.log_failure(slug, f"{cfg['name']} Housing Commission fetch",
+                                    platform="wordpress", url=sdhc.MEETINGS,
+                                    msg=f"{type(e).__name__}: {str(e)[:200]}")
     if cfg.get("youtube_hearings"):
         import sd_hearings
         try:
