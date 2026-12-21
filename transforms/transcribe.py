@@ -5,11 +5,14 @@ Video transcription pipeline for civic meetings.
 Downloads audio from YouTube/KOCT videos, transcribes with OpenAI Whisper API,
 and stores transcripts alongside meeting data.
 
+The Whisper API is billed per minute, so `one` and `batch` refuse to run
+without --paid. The free paths are fetch_captions.py and transcribe_local.py.
+
 Usage:
-    python transcribe.py <meeting_id> <youtube_url>   # single meeting
-    python transcribe.py --batch batch.json            # batch from JSON file
-    python transcribe.py --estimate <youtube_url>      # estimate cost without downloading
-    python transcribe.py --list                        # list meetings with transcripts
+    python transcribe.py --paid one <meeting_id> <youtube_url>   # single meeting
+    python transcribe.py --paid batch batch.json            # batch from JSON file
+    python transcribe.py estimate <youtube_url>      # estimate cost without downloading
+    python transcribe.py list                        # list meetings with transcripts
 
 batch.json format: [{"meeting_id": "1234", "url": "https://youtube.com/..."}, ...]
 
@@ -358,12 +361,14 @@ def cmd_list(args):
         print(f"  {mid}  {dur_str}  {size:,} chars")
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(
         description="Transcribe civic meeting videos",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=__doc__,
     )
+    parser.add_argument("--paid", action="store_true",
+                        help="allow billed OpenAI Whisper calls (one, batch)")
     sub = parser.add_subparsers(dest="command")
 
     p_one = sub.add_parser("one", help="Transcribe single meeting")
@@ -378,10 +383,13 @@ def main():
 
     sub.add_parser("list", help="List meetings with transcripts")
 
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if not args.command:
         parser.print_help()
         sys.exit(0)
+    if args.command in ("one", "batch") and not args.paid:
+        sys.exit("transcribe.py bills the OpenAI Whisper API. Use transcribe_local.py "
+                 "(free), or pass --paid to spend money.")
 
     commands = {
         "one": cmd_transcribe,
