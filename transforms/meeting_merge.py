@@ -25,6 +25,8 @@ Output: data/structured/meetings/{meeting_id}.json (one per meeting)
 """
 
 import argparse
+import datetime as dt
+import difflib
 import json
 import re
 import sys
@@ -420,13 +422,73 @@ def _same_item(a, b):
     return bool(wa and wb) and len(wa & wb) / min(len(wa), len(wb)) >= 0.5
 
 
-def logic_problems(v, seats):
-    """Reasons a heard vote cannot be right, from the count alone."""
+# Who sat on a body when: the names in its own minutes near the meeting date.
+ROSTER_DAYS = 180
+ROSTER_MIN_MINUTES = 3  # fewer nearby minutes is too thin to call a name absent
+NAME_RE = re.compile(r"[A-Z][\w.'-]+(?: [A-Z][\w.'-]+)*")
+
+
+def _surnames(v):
+    """Lower-case surnames in a vote's yes/no/abstain lists; non-names are skipped."""
+    out = set()
+    for k in ("yes", "no", "abstain"):
+        for n in v.get(k) or []:
+            n = str(n).strip()
+            if NAME_RE.fullmatch(n):
+                out.add(n.split()[-1].strip(".,").lower())
+    return out
+
+
+def build_roster_index(by_meeting):
+    """{(agency, body): [(date, surnames)]} from clerk minutes, current votes only."""
+    index = defaultdict(list)
+    for records in by_meeting.values():
+        for r in records:
+            if r.get("doc_type") != "minutes" or r.get("_source_type") == "transcript":
+                continue
+            try:
+                d = dt.date.fromisoformat(str(r.get("date") or "")[:10])
+            except ValueError:
+                continue
+            names = set().union(*[_surnames(v) for v in r.get("votes") or []
+                                  if isinstance(v, dict) and not v.get("meeting_date")])
+            if names:
+                index[(r.get("agency"), r.get("body"))].append((d, names))
+    return dict(index)
+
+
+def seated(index, agency, bodies, date):
+    """Surnames seen voting on these bodies within ROSTER_DAYS of date, or None if too few minutes.
+
+    All the bodies a meeting's records name are used: a Planning Commission
+    meeting's records can also say "City Council".
+    """
+    try:
+        d = dt.date.fromisoformat(str(date or "")[:10])
+    except ValueError:
+        return None
+    near = [s for b in bodies for x, s in (index or {}).get((agency, b), [])
+            if abs((x - d).days) <= ROSTER_DAYS]
+    return set().union(*near) if len(near) >= ROSTER_MIN_MINUTES else None
+
+
+def not_seated(v, roster):
+    """Names in a heard vote that no one on the body near that date matches."""
+    if not roster:
+        return []
+    return sorted(n for n in _surnames(v) if not difflib.get_close_matches(n, roster, 1, 0.8))
+
+
+def logic_problems(v, seats, roster=None):
+    """Reasons a heard vote cannot be right, from the count and who sat that day."""
+    out = []
+    off = not_seated(v, roster)
+    if off:
+        out.append("not seated then: " + ", ".join(off))
     t = _tally(v)
     if not t:
-        return []
+        return out
     ayes, noes = t
-    out = []
     if seats and ayes + noes > seats:
         out.append("count exceeds members voting")
     res = str(v.get("result") or "").lower()
@@ -436,7 +498,7 @@ def logic_problems(v, seats):
     return out
 
 
-def reconcile_votes(clerk, heard, has_minutes=None, disputes=True):
+def reconcile_votes(clerk, heard, has_minutes=None, disputes=True, roster=None):
     """Heard (transcript) votes that add something the clerk's record does not have.
 
     Automatic captions mishear counts and names, so the clerk's minutes are the
@@ -451,6 +513,9 @@ def reconcile_votes(clerk, heard, has_minutes=None, disputes=True):
     before Item 22") cannot take a clerk vote from the heard vote it agrees with.
     With `disputes=False` (clerk votes from packets and staff reports, which
     often reprint an advisory board's vote), only an agreeing count is a match.
+    `roster` (surnames seated near that date, from `seated`) flags a heard vote
+    that names someone not on the body then: another board's vote read aloud,
+    or a misheard name.
     """
     # Absences lower a count, never raise it: the most the clerk recorded voting.
     seats = max((sum(t) for t in map(_tally, clerk) if t), default=0)
@@ -479,13 +544,13 @@ def reconcile_votes(clerk, heard, has_minutes=None, disputes=True):
             continue
         reasons = list(v.get("_unverified") or [])
         minutes = bool(clerk) if has_minutes is None else has_minutes
-        reasons += [r for r in (["not in minutes"] if minutes else []) + logic_problems(v, seats)
+        reasons += [r for r in ((["not in minutes"] if minutes else []) + logic_problems(v, seats, roster))
                     if r not in reasons]
         extra.append({**v, "_unverified": reasons} if reasons else v)
     return extra
 
 
-def merge_records(meeting_id, records, doc_dates=None):
+def merge_records(meeting_id, records, doc_dates=None, roster_index=None):
     """Merge multiple document records into one consolidated meeting record.
 
     Historical attachments (old minutes, resolutions included as exhibits) are
@@ -603,7 +668,10 @@ def merge_records(meeting_id, records, doc_dates=None):
     # Match heard votes to the minutes first: a staff report's vote on the same item
     # is often the advisory board's ("6-0-0" by the Housing Commission), not this body's.
     others = [v for v in all_votes if not any(v is m for m in minute_votes)]
-    heard_extra = reconcile_votes(minute_votes, heard_votes, has_minutes=bool(minute_votes))
+    agency_name = Counter(agencies).most_common(1)[0][0] if agencies else None
+    roster = seated(roster_index, agency_name, sorted(bodies), meeting_date) if heard_votes else None
+    heard_extra = reconcile_votes(minute_votes, heard_votes, has_minutes=bool(minute_votes),
+                                  roster=roster)
     if others:
         heard_extra = reconcile_votes(others, heard_extra, has_minutes=bool(minute_votes), disputes=False)
     for v in all_votes + heard_extra:
@@ -733,10 +801,11 @@ def cmd_merge(args):
 
     doc_dates = load_document_dates()
     print(f"  Document dates loaded: {len(doc_dates)} files")
+    roster_index = build_roster_index(by_meeting)
 
     for mid in sorted(to_merge):
         records = by_meeting[mid]
-        merged = merge_records(mid, records, doc_dates)
+        merged = merge_records(mid, records, doc_dates, roster_index)
         out_path = MERGED_DIR / f"{mid}.json"
         out_path.write_text(json.dumps(merged, indent=2, default=str))
 
