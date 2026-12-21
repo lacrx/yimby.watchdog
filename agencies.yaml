@@ -82,6 +82,9 @@ agencies:
     base_url: https://carlsbadca.new.swagit.com
     swagit_view_id: "295"
     swagit_prefix: cb
+    # The clerk's Council action agendas (the vote record) are on the city's
+    # CMS folders, not Swagit: scrapers/carlsbad.py fetch_records.
+    cms_action_agendas: true
     swagit_bodies:
       City Council: city-council
       Planning Commission: planning-commission
