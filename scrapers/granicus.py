@@ -908,6 +908,15 @@ def cmd_fetch(args):
             civic_utils.log_failure(slug, f"{cfg['name']} Planning Commission fetch",
                                     platform="drupal", url=sd_planning.BASE,
                                     msg=f"{type(e).__name__}: {str(e)[:200]}")
+    if cfg.get("youtube_hearings"):
+        import sd_hearings
+        try:
+            sd_hearings.fetch(slug, str(cfg.get("history_start") or ""))
+        except Exception as e:
+            print(f"ERROR: hearing videos failed: {type(e).__name__}: {e}")
+            civic_utils.log_failure(slug, f"{cfg['name']} hearing videos", platform="youtube",
+                                    url="https://www.youtube.com/channel/UCeUQjf-auekdzU_zpcfZa4Q",
+                                    msg=f"{type(e).__name__}: {str(e)[:200]}")
     rebuild_doc_index(slug, state, docs_dir)
     save_json(state_file, state)
     log_discovery(slug, meetings_new=new_count, docs_new=doc_count)

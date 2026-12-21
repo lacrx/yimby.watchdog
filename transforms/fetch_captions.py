@@ -38,6 +38,7 @@ import argparse
 import html
 import json
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -235,10 +236,29 @@ def fetch_swagit(url, session):
     return parse_vtt(r.text)
 
 
+def js_runtime():
+    """yt-dlp's --js-runtimes value for a node on this machine, or None.
+
+    Cron's PATH has no node (nvm puts it under ~/.nvm), so look there too.
+    """
+    found = shutil.which("node") or shutil.which("deno")
+    if not found:
+        nvm = sorted(Path.home().glob(".nvm/versions/node/*/bin/node"))
+        found = str(nvm[-1]) if nvm else None
+    if not found:
+        return None
+    return f"{Path(found).name}:{found}"
+
+
 def fetch_youtube(url, session):
+    # Without a JS runtime YouTube answers "This video is not available" for some
+    # channels (San Diego's hearings, 2026-12-21); with one, the default clients
+    # list captions but no format, which --ignore-no-formats-error lets through.
+    js = js_runtime()
+    extra = ["--js-runtimes", js, "--ignore-no-formats-error"] if js else []
     try:
         out = subprocess.run(
-            [sys.executable, "-m", "yt_dlp", "-J", "--skip-download", "--no-warnings", url],
+            [sys.executable, "-m", "yt_dlp", "-J", "--skip-download", "--no-warnings", *extra, url],
             capture_output=True, text=True, timeout=120)
     except subprocess.TimeoutExpired:
         raise RuntimeError("yt-dlp timed out")
