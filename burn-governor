@@ -1,0 +1,34 @@
+#!/bin/bash
+# Spend the plan's unused weekly allowance on the cold extraction backlog, at night.
+# The rules and the reasons are in burn_governor.py; this only sets up the run.
+#
+# Cron (every 15 min in the burn hours; the governor itself decides whether to work).
+# Minute 5 onward, so the 1 AM pipeline has written its pidfile; the governor waits for
+# it to finish its own cold extraction (until 4) and then burns until 6.
+#   5-59/15 1-5 * * *  cd ~/repos/yimby.watchdog && ./burn-governor >> data/burn-governor.log 2>&1
+#   5-59/15 6-10 * * 5 cd ~/repos/yimby.watchdog && ./burn-governor >> data/burn-governor.log 2>&1
+
+set -uo pipefail
+cd "$(dirname "$0")"
+export PATH="$HOME/.local/bin:$PATH"
+[ -f .venv/bin/activate ] && source .venv/bin/activate
+unset ANTHROPIC_API_KEY  # extraction is subscription claude -p, never the paid API
+
+# Same unattended auth as civic-pipeline. claude-usage reads the sign-in in
+# ~/.claude instead: the setup-token lacks the user:profile scope the usage endpoint needs.
+CLAUDE_AUTH_ENV="${CIVIC_CLAUDE_AUTH_ENV:-$HOME/.config/yimby-watchdog/claude-auth.env}"
+if [ -f "$CLAUDE_AUTH_ENV" ]; then
+    set -a && source "$CLAUDE_AUTH_ENV" && set +a
+fi
+[ -z "${CLAUDE_CODE_OAUTH_TOKEN:-}" ] && unset CLAUDE_CODE_OAUTH_TOKEN || true
+
+log() { echo "[$(date '+%Y-%m-%d %H:%M:%S')] [burn-governor] $*"; }
+
+# One governor at a time: a run loops in steps, and cron starts another every 15 min.
+exec 9>data/.burn-governor.lock
+if ! flock -n 9; then
+    exit 0
+fi
+# burn_governor.py checks before every step that civic-pipeline is not running.
+
+exec python3 burn_governor.py "$@"

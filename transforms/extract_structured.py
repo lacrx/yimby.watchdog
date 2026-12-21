@@ -1087,9 +1087,16 @@ def rebuild_combined(structured_dir):
             continue
 
     records.sort(key=lambda r: r.get("date") or "")
-    with open(jsonl_path, "w") as f:
-        for r in records:
-            f.write(json.dumps(r, default=str) + "\n")
+    # Atomic and locked: two burn-governor shards finish at about the same time, and
+    # a reader must never see a half-written file.
+    import fcntl
+    with open(jsonl_path.with_suffix(".lock"), "w") as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        tmp = jsonl_path.with_suffix(".jsonl.tmp")
+        with open(tmp, "w") as f:
+            for r in records:
+                f.write(json.dumps(r, default=str) + "\n")
+        os.replace(tmp, jsonl_path)
 
     backfill_msg = f" ({backfilled} dates backfilled)" if backfilled else ""
     print(f"Combined JSONL: {len(records)} records → {jsonl_path}{backfill_msg}")
@@ -1630,8 +1637,68 @@ def load_failure_state():
     return {}
 
 
-def save_failure_state(state):
-    _failure_state_path().write_text(json.dumps(state, indent=2, default=str))
+def save_failure_state(state, touched=None):
+    """Write the failure state. With `touched` (the filenames this run changed), merge
+    into what is on disk under a lock instead of overwriting it: burn-governor runs two
+    shards at once, and a plain write by one drops every strike the other recorded."""
+    path = _failure_state_path()
+    if touched is None:
+        path.write_text(json.dumps(state, indent=2, default=str))
+        return
+    import fcntl
+    with open(path.with_suffix(".lock"), "w") as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        merged = load_failure_state()
+        for name in touched:
+            if name in state:
+                merged[name] = state[name]
+            else:
+                merged.pop(name, None)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(merged, indent=2, default=str))
+        os.replace(tmp, path)
+
+
+class _Touched(dict):
+    """A failure-state dict that remembers which filenames were written or removed."""
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self.touched = set()
+
+    def __setitem__(self, k, v):
+        self.touched.add(k)
+        super().__setitem__(k, v)
+
+    def pop(self, k, *default):
+        self.touched.add(k)
+        return super().pop(k, *default)
+
+    def get(self, k, default=None):
+        # Entries are mutated in place (prior["fail_count"] = 0), so a read may be a write.
+        if k in self:
+            self.touched.add(k)
+        return super().get(k, default)
+
+
+def in_shard(name, shard):
+    """True if a source filename belongs to shard (i, n). Stable across runs and
+    processes, unlike hash(), which Python salts per process."""
+    if not shard:
+        return True
+    i, n = shard
+    return int(hashlib.md5(name.encode()).hexdigest(), 16) % n == i
+
+
+def parse_shard(value):
+    """'i/n' to (i, n), for argparse."""
+    try:
+        i, n = (int(x) for x in value.split("/"))
+    except ValueError:
+        raise argparse.ArgumentTypeError("shard must look like 0/2")
+    if n < 1 or not 0 <= i < n:
+        raise argparse.ArgumentTypeError("shard i/n needs 0 <= i < n")
+    return i, n
 
 
 def _report_breaker(queue, error_cat, remaining):
@@ -1710,6 +1777,9 @@ def cmd_extract(args):
     queue = getattr(args, "queue", None)
     skip_fwd = getattr(args, "skip_forward_backlog", False)
     hot_days = getattr(args, "hot_days", 14)
+    shard = getattr(args, "shard", None)
+    minutes = getattr(args, "minutes", None)
+    deadline = time.monotonic() + minutes * 60 if minutes else None
 
     all_sources = collect_all_sources(queue=queue, hot_days=hot_days, skip_forward_backlog=skip_fwd)
 
@@ -1738,6 +1808,8 @@ def cmd_extract(args):
 
         if has_skip_marker(sf):
             skipped_markers += 1
+            continue
+        if not in_shard(sf.name, shard):
             continue
 
         stem = sf.stem.replace("-transcript", "") if source_type == "transcript" else sf.stem
@@ -1798,7 +1870,7 @@ def cmd_extract(args):
         print(f"  Decision gate: {gate.mode} (threshold {gate.threshold})")
 
     doc_index = load_doc_index()
-    failure_state = load_failure_state()
+    failure_state = _Touched(load_failure_state()) if shard else load_failure_state()
     rate_limited = False
     stop_hour = getattr(args, "stop_at", None)
     print(f"Extracting structured data: {len(to_process)} sources to process")
@@ -1830,6 +1902,10 @@ def cmd_extract(args):
                 if stop_hour and datetime.now().hour >= stop_hour:
                     remaining = len(to_process) - i
                     print(f"\nStopping at {datetime.now().strftime('%H:%M')} ({remaining} remaining, will resume next run)")
+                    break
+                if deadline and time.monotonic() >= deadline:
+                    remaining = len(to_process) - i
+                    print(f"\nTime box of {minutes} min reached ({remaining} remaining, will resume next run)")
                     break
                 if getattr(args, "limit", None) and success >= args.limit:
                     remaining = len(to_process) - i
@@ -2155,7 +2231,8 @@ def cmd_extract(args):
     finally:
         # Persist failure state and the combined file even on RateLimitHit / crash.
         try:
-            save_failure_state(failure_state)
+            save_failure_state(failure_state,
+                               touched=failure_state.touched if shard else None)
         except Exception as e:
             print(f"ERROR: save_failure_state: {e}")
             report_exception(e, phase="save_failure_state")
@@ -2238,6 +2315,10 @@ def main():
     parser.add_argument("--agency", metavar="SLUG", help="Only extract sources for this agency")
     parser.add_argument("--skip-forward-backlog", action="store_true",
                         help="Cold queue: exclude forward_only agencies (their pre-enable history)")
+    parser.add_argument("--shard", type=parse_shard, metavar="I/N",
+                        help="Only sources in shard I of N (burn-governor runs N at once)")
+    parser.add_argument("--minutes", type=float, metavar="M",
+                        help="Stop starting new sources after M minutes. Resumes next run.")
 
     args = parser.parse_args()
 
