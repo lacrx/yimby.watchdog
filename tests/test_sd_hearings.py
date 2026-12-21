@@ -19,6 +19,8 @@ class TitleDate(unittest.TestCase):
                         ("Historical Resources Board Meeting of November 21st  , 2024", "2024-11-21"),
                         ("Planning Commission Meeting for April 15th, 2021", "2021-04-15"),
                         ("Planning Commission 10-29-2020", "2020-10-29"),
+                        ("SDHC Board Meeting - 11.5.26", "2026-11-05"),
+                        ("SDHC Special Board Meeting - 4.17.20", "2020-04-17"),
                         ("Virtual Public Workshop on Preservation & Progress Package A", None)]:
             self.assertEqual(sd_hearings.title_date(t), want, t)
 
@@ -39,5 +41,12 @@ class Attach(unittest.TestCase):
             self.assertEqual(m["video_url"], "https://www.youtube.com/watch?v=Pyp0M4xIa_U")
             self.assertEqual(m["date"], "11/05/2026")
             self.assertFalse((md / "sdpc-20190301").exists())
+            keep = sd_hearings.PLAYLISTS["Housing Commission"][2]
+            hc = [("ccccccccccc", "TEST SDHC Board Meeting - 11.3.26"),
+                  ("ddddddddddd", "SDHC Audit Committee Meeting - 11.5.26"),
+                  ("eeeeeeeeeee", "SDHC Board Meeting - 11.5.26")]
+            self.assertEqual(sd_hearings.attach(md, "san_diego", "Housing Commission", "sdhc", hc,
+                                                "2020-01-01", keep), (1, 1))
+            self.assertTrue((md / "sdhc-20261105").exists())
             # Running again changes nothing.
             self.assertEqual(sd_hearings.attach(md, "san_diego", "Planning Commission", "sdpc", videos, "2020-01-01"), (0, 0))
