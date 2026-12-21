@@ -241,7 +241,8 @@ Agencies in `agencies.yaml` fall into three operational tiers:
 | Forward-only | `forward_only: true` | Scrape + extract, but only for meetings after `enabled_date`. No backfill. |
 | Tally-only | `tally_only: true` | Scrape only (for cost projection). No extraction. |
 
-Currently: 23 agencies enabled, 15 with extraction, 8 tally-only. One of the 23,
+Currently: 23 agencies enabled, all with full extraction back to `history_start:
+2020-01-01` (since 2026-12-21; the flags remain for forks). One of the 23,
 `sd_cpg`, is San Diego's 41 community planning groups and their Community Planners
 Committee, read by `scrapers/sd_cpg.py`: minutes back to `history_start`, agendas and
 other files for the last `recent_days`.
