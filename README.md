@@ -12,16 +12,38 @@ City councils make hundreds of decisions a year across dozens of meetings. Staff
 
 This stack does:
 
-1. **Scrapes** every meeting agenda, staff report, and attachment from 23 agencies across 17 platform types
-2. **Fetches** building permits (eTRAKiT, ArcGIS) and planning projects, cross-referenced into unified housing project entities
-3. **Transcribes** meetings: the host's own captions where it publishes them (Granicus, Swagit, YouTube), Whisper otherwise
-4. **Extracts** structured records from every document (votes, motions, fiscal impacts, housing items, council positions) into machine-readable JSONL
-5. **Rolls up** all sources (meetings + permits + intel) into independent monthly digests with content-hash change detection
-6. **Monitors** RSS feeds and web pages from housing enforcement orgs, state agencies, transit, and local journalism
-7. **Exports** to Parquet for DuckDB queries
-8. **Archives** raw sources to S3
+1. **Scrapes** every meeting agenda, staff report, and attachment from 23 agencies across 15 platform types, back to 2020
+2. **Fetches** building permits (eTRAKiT, ArcGIS, San Diego open data) and planning projects, cross-referenced into unified housing project entities
+3. **Transcribes** meetings: the host's own captions where it publishes them (Granicus, Swagit, YouTube), local Whisper otherwise. Caption names and vote counts are repaired before extraction
+4. **Screens** each document with a decision model, and skips the ones extraction would find empty
+5. **Extracts** structured records from every document (votes, motions, fiscal impacts, housing items, council positions) into machine-readable JSONL
+6. **Checks** extracted facts against the source text, and has a model reread housing votes and unit counts
+7. **Merges** each meeting's documents and transcript into one record. Votes heard on video are reconciled with the minutes, and transcript quotes link to the second they were said
+8. **Rolls up** all sources (meetings + permits + intel) into independent monthly digests with content-hash change detection
+9. **Monitors** RSS feeds and web pages from housing enforcement orgs, state agencies, transit, and local journalism
+10. **Exports** to Parquet for DuckDB queries
+11. **Archives** raw sources to S3
 
 The output is structured data that turns years of meeting records into accountability tools. Downstream analysis (executive summaries, council member profiles, leadership grading) lives in `yimby.analysis`.
+
+## Where It Stands (2026-12-21)
+
+- 23 agencies, all enabled with `history_start: 2020-01-01`. The backfill to 2020 is still fetching.
+- 13,859 extracted records, merged into 3,071 meeting records, plus 1,571 transcripts.
+- About 14,000 sources (1.4 GB of text) wait in the cold queue. Most came from the 2020 backfill.
+- `data/` is about 97 GB, almost all of it PDFs. Text and structured records are synced to S3.
+- The cold queue drains each night in the 1 AM run and in `burn-governor`. At the current pace it clears in early to mid February 2027.
+
+## What Costs Money
+
+Almost nothing is billed per token:
+
+- **Extraction, the reader check and caption context** run on `claude -p` with the Claude subscription. Every wrapper and `civic_utils` strips `ANTHROPIC_API_KEY`, so a stray key cannot switch them to the paid API.
+- **The decision gate** is the one paid call: Google's gemini-decision-1 through OpenRouter (`OPENROUTER_API_KEY`). `DECISION_GATE=enforce` in `.env` skips documents it scores below the threshold. `shadow` only logs the scores.
+- **Transcription** is local faster-whisper. The billed Whisper API (`transforms/transcribe.py`) runs only by hand with `--paid`.
+- **The old summarizers** in `scrapers/oceanside.py` and `scrapers/nctd.py` use the API, but the pipeline runs only their `fetch` step.
+
+The subscription's weekly allowance is the real limit. `burn-governor` spends what is left before the Friday 11 AM reset. It keeps a reserve for interactive use.
 
 ## Architecture
 
@@ -29,13 +51,23 @@ Everything runs on the local machine via cron. `civic-pipeline local` scrapes, m
 
 ```
 civic-pipeline local (cron: 1am nightly, 6pm Tue-Fri --hot-only)
+  ├── Preflight: agency connectivity and every tool a phase needs
   ├── Scrape all enabled agencies (agencies.yaml)
-  ├── Permits + planning projects (current and previous year)
+  ├── Intel feeds (RSS/web)
+  ├── Permits + planning projects (current and previous year), zoning enrichment
   ├── eTRAKiT status refresh (nightly only, ~300 open records per kind)
-  ├── Merge + rollup structured data, Parquet export
-  ├── Extract via claude -p: hot queue (last 14 days), then cold backlog
-  ├── Sync raw + structured data to S3
+  ├── Video discovery, free host captions, then local Whisper for the rest
+  ├── Sync raw sources to S3
+  ├── Fact check, then the reader check (20 min of claude -p, nightly only)
+  ├── Merge meetings, permit projects, housing projects, Parquet, monthly digests
+  ├── HCD APR refresh (1st of the month)
+  ├── OCR of scanned PDFs
+  ├── Extract via claude -p: hot queue (last 14 days), then cold backlog until 4:00
+  ├── Re-merge with the new extractions, sync structured data to S3
   └── pipeline_doctor health check
+
+burn-governor (cron, every 15 min 1-6 AM and Fri 6-11 AM)
+  └── Cold backlog in two shards, only while weekly usage is behind pace
 
 escribe-sweep (cron, a few times a day)
   └── Retry eScribe downloads blocked by the Cloudflare challenge
@@ -47,18 +79,22 @@ Meeting platforms (dispatched by `platform` field in `agencies.yaml`):
 
 | Platform | Module | Sites |
 |----------|--------|-------|
-| Legistar HTML | `oceanside.py` | Oceanside |
-| Legistar OData | `sdcounty.py` | SD County BOS |
-| eScribe | `sandag.py` | SANDAG, Chula Vista, National City, Imperial Beach, La Mesa |
+| Legistar HTML | `oceanside.py` | Oceanside Council; commissions from `oceanside_records.py` (city records site, 2025 on) |
+| Legistar OData | `sdcounty.py` | SD County Board of Supervisors, regular and land use sessions |
+| eScribe | `sandag.py` | SANDAG, Chula Vista, National City, Imperial Beach, La Mesa, Coronado |
 | Granicus | `granicus.py` | Encinitas, San Marcos, San Diego |
-| CivicPlus | `civicplus.py` | Del Mar |
-| Swagit | `swagit.py` | Carlsbad |
+| CivicPlus | `civicplus.py` | Del Mar (searched one year at a time) |
+| Swagit | `swagit.py` | Carlsbad; Council action agendas from `carlsbad.py` (city site) |
 | Laserfiche | `laserfiche.py` | Poway, Vista |
 | Municode | `municode.py` | Escondido |
-| PrimeGov | `primegov.py` | Coronado |
-| Coastal API | `coastal.py` | CA Coastal Commission |
+| Coastal API | `coastal.py` | CA Coastal Commission (San Diego district items) |
 | Solana Drupal | `solana_beach.py` | Solana Beach (dual-source: Drupal + eScribe) |
+| SD planning groups | `sd_cpg.py` | San Diego's community planning groups and the Community Planners Committee |
 | Custom HTML | `nctd.py`, `elcajon.py`, `santee.py`, `lemon_grove.py` | NCTD, El Cajon, Santee, Lemon Grove |
+
+San Diego draws on more than Granicus. Granicus holds the video and captions. `onbase.py` reads Council and committee documents from OnBase Agenda Online. `sd_planning.py` reads Planning Commission documents from sandiego.gov. `sdhc.py` reads Housing Commission board documents. `sd_hearings.py` reads the land use hearings on the city's YouTube channel.
+
+`primegov.py`, `civicclerk.py` and `carlsbad.py` as `carlsbad_cms` still dispatch, but no agency uses them as its platform. Coronado left PrimeGov in May 2025.
 
 Permit platforms (dispatched by `permits.platform`):
 
@@ -66,6 +102,9 @@ Permit platforms (dispatched by `permits.platform`):
 |----------|--------|-------|
 | eTRAKiT | `etrakit.py` | Oceanside (permits + planning projects) |
 | ArcGIS Feature Service | `arcgis_permits.py` | Carlsbad (building permits) |
+| San Diego open data | `sd_permits.py` | San Diego development approvals (seshat.datasd.org) |
+
+State data: `loaders/hcd_apr.py` (HCD Annual Progress Reports, monthly) and `loaders/hud_lihtc.py` (HUD LIHTC projects).
 
 ## Configuration
 
@@ -107,12 +146,17 @@ scrapers/
     primegov         (primegov.py)           │
     coastal_api      (coastal.py)           │
     solana_drupal    (solana_beach.py)       │
+    sd_cpg           (sd_cpg.py)            │
+    San Diego extras (onbase.py,            │
+                      sd_planning.py,       │
+                      sdhc.py)              │
     custom_html      (nctd.py, elcajon.py, │
                       santee.py, ...)      ─┘
 
   Permits:
     eTRAKiT  ──► etrakit.py ──► data/{agency}/permits/etrakit-permits-{YYYY}.jsonl
     ArcGIS   ──► arcgis_permits.py ──► data/{agency}/permits/arcgis-permits-{YYYY}.jsonl
+    SD open data ──► sd_permits.py ──► data/san_diego/permits/seshat-permits-{YYYY}.jsonl
 
   Planning projects:
     eTRAKiT  ──► etrakit.py projects ──► data/{agency}/permits/etrakit-projects-{YYYY}.jsonl
@@ -123,10 +167,15 @@ scrapers/
   Video:
     YouTube  ──► discover_videos.py ──► data/transcribe-batch.json
     Granicus / Swagit / YouTube captions ──► fetch_captions.py ──► data/transcripts/ (nightly, free)
+    SD hearings on YouTube ──► sd_hearings.py ──► video_url on meeting rows (captions via fetch_captions.py)
+    no captions ──► transcribe_local.py (faster-whisper) ──► data/transcripts/
 
 transforms/
-  documents/*.txt ──► extract_structured.py (claude -p) ──► structured/*.json
-  structured/*.json ──► meeting_merge.py ──► structured/meetings/*.json
+  documents/*.txt + transcripts ──► triage.py + decision_gate.py (skip empty docs)
+      ──► extract_structured.py (claude -p; captions via caption_cleanup + caption_context)
+      ──► structured/*.json
+  structured/*.json ──► fact_check.py (facts vs source) + fact_verify.py (claude -p reread)
+  structured/*.json ──► meeting_merge.py (votes reconciled, quote_links) ──► structured/meetings/*.json
   meetings + permits + intel ──► monthly_rollup.py ──► structured/monthly/*.json
   permits + projects + meetings ──► housing_projects.py ──► structured/housing-projects.json
   structured/ ──► export_parquet.py ──► data/exports/*.parquet
@@ -213,7 +262,20 @@ python transforms/housing_projects.py --stats
 # Health checks
 python pipeline_preflight.py              # agency connectivity
 python pipeline_doctor.py                 # post-run checks for silent data loss + self-heal
+python pipeline_doctor.py --dry-run       # same checks, writes nothing
 python pipeline_doctor.py --history       # diagnosis history
+
+# Logs worth reading
+#   data/pipeline-cron.log                 the nightly and evening runs
+#   data/pipeline/errors.jsonl             every failure the pipeline noticed
+#   data/pipeline/burn-governor.jsonl      each governor decision and why
+#   data/pipeline/decision-gate.jsonl      decision gate scores
+
+# Burn governor
+./burn-governor --dry-run                 # what it would do now, and why
+
+# Decision gate: how it would have scored documents already extracted
+python scripts/gate_report.py
 
 # Extraction status
 python transforms/extract_structured.py --stats
@@ -326,7 +388,8 @@ crontab -e
 - Python packages: `pip install -r requirements.txt` (includes `playwright` and `yt-dlp`)
 - Google Chrome or Chromium (`playwright install chromium` works) for the eScribe Cloudflare bypass
 - AWS account with Terraform (S3, SSM and the deploy role)
-- Optional: `faster-whisper` (local transcription), `pyarrow` (Parquet export)
+- `ocrmypdf` and `tesseract` for scanned PDFs (`OCR_TOOLS_PATH`, default `~/miniconda3/bin`)
+- Optional: `OPENROUTER_API_KEY` for the decision gate, `faster-whisper` (local transcription), `pyarrow` (Parquet export), `SENTRY_DSN` for GlitchTip
 
 ## Reliability Conventions
 
@@ -350,7 +413,8 @@ yimby.watchdog/
 ├── civic-pipeline              # Bash orchestrator (manual/local runs)
 ├── escribe-sweep               # Cron: retry Cloudflare-blocked eScribe downloads
 ├── burn-governor               # Cron: cold backlog on unused plan allowance (burn_governor.py)
-├── civic_utils.py              # Shared utilities (PDF, text, agency helpers)
+├── civic_utils.py              # Shared utilities (PDF, text, agency helpers, failure log)
+├── civic_log.py                # Failure records from the shell orchestrator
 ├── config.py                   # SSM/YAML config loader
 ├── config.local.yaml           # Local dev config (gitignored)
 ├── agencies.yaml               # Agency registry
@@ -359,17 +423,25 @@ yimby.watchdog/
 ├── pipeline_estimate.py        # Extraction volume estimator
 ├── scrapers/
 │   ├── oceanside.py            # Legistar HTML
+│   ├── oceanside_records.py    # Oceanside commissions (city records site)
 │   ├── sdcounty.py             # Legistar OData
 │   ├── sandag.py               # eScribe
 │   ├── granicus.py             # Granicus
+│   ├── onbase.py               # San Diego OnBase Agenda Online
+│   ├── sd_planning.py          # San Diego Planning Commission (sandiego.gov)
+│   ├── sdhc.py                 # San Diego Housing Commission (sdhc.org)
+│   ├── sd_hearings.py          # San Diego land use hearings (YouTube)
+│   ├── sd_cpg.py               # San Diego community planning groups
+│   ├── sd_permits.py           # San Diego approvals (open data)
 │   ├── civicplus.py            # CivicPlus
 │   ├── swagit.py               # Swagit
 │   ├── laserfiche.py           # Laserfiche
 │   ├── municode.py             # Municode
-│   ├── primegov.py             # PrimeGov
+│   ├── primegov.py             # PrimeGov (unused since Coronado left it)
+│   ├── civicclerk.py           # CivicClerk OData (unused)
 │   ├── coastal.py              # CA Coastal Commission API
 │   ├── solana_beach.py         # Drupal + eScribe dual-source
-│   ├── carlsbad.py             # CivicClerk (Carlsbad CMS)
+│   ├── carlsbad.py             # Carlsbad CMS action agendas (Akamai WAF)
 │   ├── nctd.py                 # Custom HTML (NCTD)
 │   ├── elcajon.py              # Custom HTML (El Cajon)
 │   ├── santee.py               # Custom HTML (Santee)
@@ -379,8 +451,14 @@ yimby.watchdog/
 │   ├── intel_feed.py           # RSS/web monitoring
 │   └── discover_videos.py      # YouTube video matching
 ├── transforms/
-│   ├── extract_structured.py   # LLM extraction (claude -p)
-│   ├── meeting_merge.py        # Document-to-meeting merge
+│   ├── extract_structured.py   # LLM extraction (claude -p), --shard and --minutes for the governor
+│   ├── decision_gate.py        # gemini-decision-1 screen before extraction
+│   ├── fact_check.py           # Extracted facts vs source text
+│   ├── fact_verify.py          # claude -p rereads housing votes and unit counts
+│   ├── caption_cleanup.py      # Repair names and vote counts in captions
+│   ├── caption_context.py      # Meeting context for reading captions
+│   ├── quote_links.py          # Transcript quote to video second
+│   ├── meeting_merge.py        # Document-to-meeting merge, vote reconciliation
 │   ├── monthly_rollup.py       # Monthly digest rollup
 │   ├── housing_projects.py     # Unified housing project builder
 │   ├── permit_projects.py      # Permit-to-project linking
@@ -393,12 +471,22 @@ yimby.watchdog/
 │   └── triage.py               # Document relevance filter
 ├── scripts/
 │   ├── seed_ssm.py             # Push config.local.yaml to SSM
+│   ├── install-claude-token    # Long-lived claude -p token for cron
+│   ├── ocr_scanned.py          # OCR of scanned PDFs (ocrmypdf + tesseract)
+│   ├── alert_triage.py         # Which doctor findings are worth an alert
+│   ├── gate_report.py          # Decision gate against past extractions
 │   ├── seed_doc_index.py       # Bootstrap doc-index from existing files
 │   ├── migrate_data_dirs.py    # Data directory migration
 │   └── verify_legistar.py      # Legistar connectivity check
 ├── lib/
 │   ├── cf_bypass.py            # Playwright Cloudflare bypass for eScribe
+│   ├── http.py                 # Every outside request: retries, failure tags
 │   └── storage.py              # Storage abstraction (local or S3)
+├── loaders/
+│   ├── hcd_apr.py              # HCD Annual Progress Reports
+│   └── hud_lihtc.py            # HUD LIHTC projects
+├── tests/                      # pytest
+├── docs/specs/                 # Specs for tier-2 changes
 ├── infra/                      # Terraform (S3, IAM)
 └── data/                       # All data (gitignored)
     ├── {agency}/documents/     # Raw scraped text
