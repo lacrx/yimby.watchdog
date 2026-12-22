@@ -132,51 +132,43 @@ Jurisdiction-specific settings live in AWS SSM Parameter Store (production) or `
 
 ```
 scrapers/
-  Meeting platforms:
-    legistar_html    (oceanside.py)        ─┐
-    legistar_odata   (sdcounty.py)          │
-    escribe          (sandag.py)            │
-    granicus         (granicus.py)           │
-    civicplus        (civicplus.py)          │
-    swagit           (swagit.py)            ├──► data/{agency}/documents/*.txt
-    laserfiche       (laserfiche.py)         │
-    municode         (municode.py)          │
-    primegov         (primegov.py)           │
-    coastal_api      (coastal.py)           │
-    solana_drupal    (solana_beach.py)       │
-    sd_cpg           (sd_cpg.py)            │
-    San Diego extras (onbase.py,            │
-                      sd_planning.py,       │
-                      sdhc.py)              │
-    custom_html      (nctd.py, elcajon.py, │
-                      santee.py, ...)      ─┘
+  Meeting platforms (all write data/{agency}/documents/*.txt):
+    legistar_html   oceanside.py, oceanside_records.py
+    legistar_odata  sdcounty.py
+    escribe         sandag.py
+    granicus        granicus.py (+ onbase.py, sd_planning.py, sdhc.py for San Diego)
+    civicplus       civicplus.py
+    swagit          swagit.py (+ carlsbad.py for Carlsbad)
+    laserfiche      laserfiche.py
+    municode        municode.py
+    coastal_api     coastal.py
+    solana_drupal   solana_beach.py
+    sd_cpg          sd_cpg.py
+    custom_html     nctd.py, elcajon.py, santee.py, lemon_grove.py
 
   Permits:
-    eTRAKiT  ──► etrakit.py ──► data/{agency}/permits/etrakit-permits-{YYYY}.jsonl
-    ArcGIS   ──► arcgis_permits.py ──► data/{agency}/permits/arcgis-permits-{YYYY}.jsonl
-    SD open data ──► sd_permits.py ──► data/san_diego/permits/seshat-permits-{YYYY}.jsonl
-
-  Planning projects:
-    eTRAKiT  ──► etrakit.py projects ──► data/{agency}/permits/etrakit-projects-{YYYY}.jsonl
+    eTRAKiT       ──►  etrakit.py           ──►  data/{agency}/permits/etrakit-permits-{YYYY}.jsonl
+    ArcGIS        ──►  arcgis_permits.py    ──►  data/{agency}/permits/arcgis-permits-{YYYY}.jsonl
+    SD open data  ──►  sd_permits.py        ──►  data/san_diego/permits/seshat-permits-{YYYY}.jsonl
+    eTRAKiT       ──►  etrakit.py projects  ──►  data/{agency}/permits/etrakit-projects-{YYYY}.jsonl
 
   Intel:
-    RSS/Web  ──► intel_feed.py ──► data/intel/*.json
+    RSS/Web  ──►  intel_feed.py  ──►  data/intel/*.json
 
   Video:
-    YouTube  ──► discover_videos.py ──► data/transcribe-batch.json
-    Granicus / Swagit / YouTube captions ──► fetch_captions.py ──► data/transcripts/ (nightly, free)
-    SD hearings on YouTube ──► sd_hearings.py ──► video_url on meeting rows (captions via fetch_captions.py)
-    no captions ──► transcribe_local.py (faster-whisper) ──► data/transcripts/
+    YouTube               ──►  discover_videos.py   ──►  data/transcribe-batch.json
+    SD hearings, YouTube  ──►  sd_hearings.py       ──►  video_url on meeting rows
+    Host captions         ──►  fetch_captions.py    ──►  data/transcripts/ (free)
+    No captions           ──►  transcribe_local.py  ──►  data/transcripts/ (faster-whisper)
 
 transforms/
-  documents/*.txt + transcripts ──► triage.py + decision_gate.py (skip empty docs)
-      ──► extract_structured.py (claude -p; captions via caption_cleanup + caption_context)
-      ──► structured/*.json
-  structured/*.json ──► fact_check.py (facts vs source) + fact_verify.py (claude -p reread)
-  structured/*.json ──► meeting_merge.py (votes reconciled, quote_links) ──► structured/meetings/*.json
-  meetings + permits + intel ──► monthly_rollup.py ──► structured/monthly/*.json
-  permits + projects + meetings ──► housing_projects.py ──► structured/housing-projects.json
-  structured/ ──► export_parquet.py ──► data/exports/*.parquet
+  documents + transcripts        ──►  triage.py, decision_gate.py    ──►  skip empty documents
+  documents + transcripts        ──►  extract_structured.py          ──►  structured/*.json (claude -p)
+  structured/*.json              ──►  fact_check.py, fact_verify.py  ──►  facts checked against the source
+  structured/*.json              ──►  meeting_merge.py               ──►  structured/meetings/*.json
+  meetings + permits + intel     ──►  monthly_rollup.py              ──►  structured/monthly/*.json
+  permits + projects + meetings  ──►  housing_projects.py            ──►  structured/housing-projects.json
+  structured/                    ──►  export_parquet.py              ──►  data/exports/*.parquet
 
 S3 (yimby-watchdog-data)
   ├── raw/         extracted text per agency
@@ -242,7 +234,7 @@ python scrapers/granicus.py fetch --agency san_diego --retry evt-8972 --retry ev
 python scrapers/granicus.py backfill-dates --agency san_marcos --dry-run
 
 # Permits
-python scrapers/etrakit.py fetch                       # Oceanside (current year, incremental)
+python scrapers/etrakit.py fetch                                  # Oceanside (current year, incremental)
 python scrapers/arcgis_permits.py fetch --agency carlsbad --full  # Carlsbad
 
 # Planning projects
@@ -256,19 +248,19 @@ python transforms/housing_projects.py --stats
 
 ```bash
 # Health checks
-python pipeline_preflight.py              # agency connectivity
-python pipeline_doctor.py                 # post-run checks for silent data loss + self-heal
-python pipeline_doctor.py --dry-run       # same checks, writes nothing
-python pipeline_doctor.py --history       # diagnosis history
+python pipeline_preflight.py                   # agency connectivity
+python pipeline_doctor.py                      # post-run checks for silent data loss + self-heal
+python pipeline_doctor.py --dry-run            # same checks, writes nothing
+python pipeline_doctor.py --history            # diagnosis history
 
 # Logs worth reading
-#   data/pipeline-cron.log                 the nightly and evening runs
-#   data/pipeline/errors.jsonl             every failure the pipeline noticed
-#   data/pipeline/burn-governor.jsonl      each governor decision and why
-#   data/pipeline/decision-gate.jsonl      decision gate scores
+#   data/pipeline-cron.log                     the nightly and evening runs
+#   data/pipeline/errors.jsonl                 every failure the pipeline noticed
+#   data/pipeline/burn-governor.jsonl          each governor decision and why
+#   data/pipeline/decision-gate.jsonl          decision gate scores
 
 # Burn governor
-./burn-governor --dry-run                 # what it would do now, and why
+./burn-governor --dry-run                      # what it would do now, and why
 
 # Decision gate: how it would have scored documents already extracted
 python scripts/gate_report.py
