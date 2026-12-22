@@ -132,19 +132,24 @@ Jurisdiction-specific settings live in AWS SSM Parameter Store (production) or `
 
 ```
 scrapers/
-  Meeting platforms (all write data/{agency}/documents/*.txt):
-    legistar_html   oceanside.py, oceanside_records.py
-    legistar_odata  sdcounty.py
-    escribe         sandag.py
-    granicus        granicus.py (+ onbase.py, sd_planning.py, sdhc.py for San Diego)
-    civicplus       civicplus.py
-    swagit          swagit.py (+ carlsbad.py for Carlsbad)
-    laserfiche      laserfiche.py
-    municode        municode.py
-    coastal_api     coastal.py
-    solana_drupal   solana_beach.py
-    sd_cpg          sd_cpg.py
-    custom_html     nctd.py, elcajon.py, santee.py, lemon_grove.py
+  Meeting platforms:
+    legistar_html    (oceanside.py,               ─┐
+                      oceanside_records.py)        │
+    legistar_odata   (sdcounty.py)                 │
+    escribe          (sandag.py)                   │
+    granicus         (granicus.py)                 │
+    civicplus        (civicplus.py)                │
+    swagit           (swagit.py, carlsbad.py)      │
+    laserfiche       (laserfiche.py)               │
+    municode         (municode.py)                 ├──► data/{agency}/documents/*.txt
+    coastal_api      (coastal.py)                  │
+    solana_drupal    (solana_beach.py)             │
+    sd_cpg           (sd_cpg.py)                   │
+    San Diego extras (onbase.py,                   │
+                      sd_planning.py,              │
+                      sdhc.py)                     │
+    custom_html      (nctd.py, elcajon.py,         │
+                      santee.py, lemon_grove.py)  ─┘
 
   Permits:
     eTRAKiT       ──►  etrakit.py           ──►  data/{agency}/permits/etrakit-permits-{YYYY}.jsonl
