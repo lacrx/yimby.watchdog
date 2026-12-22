@@ -86,6 +86,10 @@ Follow these when adding or changing a scraper or pipeline phase. README.md "Rel
 - **The doctor reports only silent failures, to GlitchTip.** A failure that raises already reaches GlitchTip. So `pipeline_doctor.py` does not re-read errors.jsonl or the ERROR lines. It checks for data that silently stopped: quiet agencies, stale permits, the coverage gap, stalled extraction and a lapsed sign-in. It still applies its safe self-heals: skip markers, splits and date backfill. At the end, `report_findings` sends each `loss` or `unknown` finding to GlitchTip as its own issue. The fingerprint masks digits, so a moving date stays one issue. **Adding a finding means adding a pattern with its reason** to `scripts/alert_triage.py`. Without one, the finding is `unknown` and is sent, which is the loud direction on purpose. `tests/test_alert_triage.py` holds the class of every shape the doctor can emit.
 - The venv lives at `.venv`. If the repo is moved or renamed, fix it or console scripts like `yt-dlp` break on stale shebangs. Rewrite the old path in `.venv/bin/*` and `.venv/pyvenv.cfg`, or rebuild from `pip freeze` output (requirements.txt omits optional transcription packages like faster-whisper).
 
+## Where to Find New Sources
+
+`sources/san-diego-county/` lists every public body in the county with its agenda page, ranked by YIMBY value. Read it before adding an agency or body to `agencies.yaml`, and update its `stored` column in the same change.
+
 ## Data Layout
 
 All data lives in `data/` (gitignored). Structure per agency:

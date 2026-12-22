@@ -28,6 +28,8 @@ The output is structured data that turns years of meeting records into accountab
 
 ## Where It Stands (2026-12-21)
 
+- `sources/san-diego-county/` maps every public body in the county, watched or not, ranked by YIMBY value. Start there to add an agency or body.
+
 - 23 agencies, all enabled with `history_start: 2020-01-01`. The backfill to 2020 is still fetching.
 - 13,859 extracted records, merged into 3,071 meeting records, plus 1,571 transcripts.
 - About 14,000 sources (1.4 GB of text) wait in the cold queue. Most came from the 2020 backfill.
@@ -487,6 +489,7 @@ yimby.watchdog/
 │   └── hud_lihtc.py            # HUD LIHTC projects
 ├── tests/                      # pytest
 ├── docs/specs/                 # Specs for tier-2 changes
+├── sources/san-diego-county/   # Every public body in the county, ranked; most not yet watched
 ├── infra/                      # Terraform (S3, IAM)
 └── data/                       # All data (gitignored)
     ├── {agency}/documents/     # Raw scraped text
