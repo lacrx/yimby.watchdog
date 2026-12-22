@@ -26,15 +26,11 @@ This stack does:
 
 The output is structured data that turns years of meeting records into accountability tools. Downstream analysis (executive summaries, council member profiles, leadership grading) lives in `yimby.analysis`.
 
-## Where It Stands (2026-12-21)
+## Scope
 
-- `sources/san-diego-county/` maps every public body in the county, watched or not, ranked by YIMBY value. Start there to add an agency or body.
-
-- 23 agencies, all enabled with `history_start: 2020-01-01`. The backfill to 2020 is still fetching.
-- 13,859 extracted records, merged into 3,071 meeting records, plus 1,571 transcripts.
-- About 14,000 sources (1.4 GB of text) wait in the cold queue. Most came from the 2020 backfill.
-- `data/` is about 97 GB, almost all of it PDFs. Text and structured records are synced to S3.
-- The cold queue drains each night in the 1 AM run and in `burn-governor`. At the current pace it clears in early to mid February 2027.
+- The watchdog covers 23 agencies, each back to 2020.
+- `sources/san-diego-county/` maps every public body in the county, ranked by YIMBY value. Start there to add one.
+- The cold queue drains each night in the 1 AM run and in `burn-governor`.
 
 ## What Costs Money
 
@@ -81,7 +77,7 @@ Meeting platforms (dispatched by `platform` field in `agencies.yaml`):
 
 | Platform | Module | Sites |
 |----------|--------|-------|
-| Legistar HTML | `oceanside.py` | Oceanside Council; commissions from `oceanside_records.py` (city records site, 2025 on) |
+| Legistar HTML | `oceanside.py` | Oceanside Council; recent commissions from `oceanside_records.py` (city records site) |
 | Legistar OData | `sdcounty.py` | SD County Board of Supervisors, regular and land use sessions |
 | eScribe | `sandag.py` | SANDAG, Chula Vista, National City, Imperial Beach, La Mesa, Coronado |
 | Granicus | `granicus.py` | Encinitas, San Marcos, San Diego |
@@ -96,7 +92,7 @@ Meeting platforms (dispatched by `platform` field in `agencies.yaml`):
 
 San Diego draws on more than Granicus. Granicus holds the video and captions. `onbase.py` reads Council and committee documents from OnBase Agenda Online. `sd_planning.py` reads Planning Commission documents from sandiego.gov. `sdhc.py` reads Housing Commission board documents. `sd_hearings.py` reads the land use hearings on the city's YouTube channel.
 
-`primegov.py`, `civicclerk.py` and `carlsbad.py` as `carlsbad_cms` still dispatch, but no agency uses them as its platform. Coronado left PrimeGov in May 2025.
+`primegov.py`, `civicclerk.py` and `carlsbad.py` as `carlsbad_cms` dispatch, but no agency uses them as its platform.
 
 Permit platforms (dispatched by `permits.platform`):
 
@@ -212,11 +208,9 @@ Local cron:
 ### Unattended auth for `claude -p`
 
 Extraction runs on the subscription CLI, never the paid API (`ANTHROPIC_API_KEY`
-is unset by both wrappers). An interactive sign-in expires, and the CLI warns
-about it on stderr where cron does not read it: on 2026-11-16 it said "this
-sign-in ends between 2026-11-23 and 2026-11-26", and renewing does not move
-those dates. When it lapses, both cron entries extract nothing and still log
-"Pipeline complete."
+is unset by both wrappers). An interactive sign-in expires within days, and renewing it does not move the
+end date. The CLI warns on stderr, where cron does not read it. When it lapses,
+every cron entry extracts nothing and logs "Pipeline complete."
 
 A long-lived token avoids that:
 
@@ -305,8 +299,8 @@ Agencies in `agencies.yaml` fall into three operational tiers:
 | Forward-only | `forward_only: true` | Scrape + extract, but only for meetings after `enabled_date`. No backfill. |
 | Tally-only | `tally_only: true` | Scrape only (for cost projection). No extraction. |
 
-Currently: 23 agencies enabled, all with full extraction back to `history_start:
-2020-01-01` (since 2026-12-21; the flags remain for forks). One of the 23,
+All 23 agencies use full extraction back to `history_start: 2020-01-01`. The
+other two flags exist for forks. One of the 23,
 `sd_cpg`, is San Diego's 41 community planning groups and their Community Planners
 Committee, read by `scrapers/sd_cpg.py`: minutes back to `history_start`, agendas and
 other files for the last `recent_days`.
@@ -439,7 +433,7 @@ yimby.watchdog/
 │   ├── swagit.py               # Swagit
 │   ├── laserfiche.py           # Laserfiche
 │   ├── municode.py             # Municode
-│   ├── primegov.py             # PrimeGov (unused since Coronado left it)
+│   ├── primegov.py             # PrimeGov (unused)
 │   ├── civicclerk.py           # CivicClerk OData (unused)
 │   ├── coastal.py              # CA Coastal Commission API
 │   ├── solana_beach.py         # Drupal + eScribe dual-source
