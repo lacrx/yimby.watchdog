@@ -4,8 +4,7 @@ This folder maps every public body in San Diego County that the watchdog could w
 It covers bodies that are not in `agencies.yaml` too. Use it when you add an agency
 or a body, so you start from a known agenda page.
 
-It is a snapshot from 2026-12-21. Agencies move platforms, so check the agenda page
-before you build a scraper.
+Agencies move platforms, so check the agenda page before you build a scraper.
 
 ## Files
 
@@ -21,13 +20,13 @@ before you build a scraper.
 - San Diego adds 43 boards, 65 maintenance districts, 18 business districts and 55 recreation groups.
 - 347 bodies ranked: A 43, B 70, C 85, D 149. Two defunct bodies are marked X.
 
-## How it was built
+## Sources and method
 
-- **Bodies:** each city's boards page or agenda system, fetched on 2026-12-21.
-- **Districts:** the LAFCO directory of February 2026, then each district's own site.
-- **Tiers:** set by rule from each body's legal powers, against the policy KB's YIMBY framework.
-- **Check:** each tier was compared with the share of housing items in the watchdog's stored records.
-- **Unverified rows:** a row marked unverified was not seen on a fetched page.
+- **Bodies:** each city's boards page or agenda system.
+- **Districts:** the LAFCO directory of local agencies, then each district's own site.
+- **Tiers:** a rule from each body's legal powers, against the policy KB's YIMBY framework.
+- **Check:** each tier against the share of housing items in the watchdog's stored records.
+- **Unverified rows:** not seen on the body's own page.
 
 ## Adding a body
 
