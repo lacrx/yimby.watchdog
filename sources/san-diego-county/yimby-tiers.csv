@@ -1,0 +1,350 @@
+place,name,tier,lane,stored,why
+Oceanside,City Council,A,Land use,yes,"Final vote on zoning, the housing element, fees and street plans"
+Oceanside,Planning Commission,A,Land use,yes,"Hears rezonings, permits and the housing element"
+Oceanside,Housing Commission,B,Money and tenants,yes,"Housing money, affordable housing rules and tenant policy"
+Oceanside,Manufactured Home Fair Practices Commission,B,Money and tenants,yes,Mobile home rent rules; parks are a large stock of unsubsidized affordable homes
+Oceanside,Downtown Advisory Committee,B,Land use,yes,Reviews downtown projects; 86% of its stored documents carry a housing item
+Oceanside,Historic Preservation Advisory Commission,B,Land use,yes,Historic listings can block or shrink projects
+Oceanside,Economic Development Commission,C,Other,yes,Business recruitment; 31% of its stored documents carry a housing item
+Oceanside,"Utilities Commission and its water, sewer, budget and solid waste subcommittees",C,Cost and capacity,yes,Advises on water and sewer rates; 1% of stored documents carry a housing item
+Oceanside,Citizen Investment Oversight; Measure X Oversight,D,Other,yes,No housing or transport role
+Oceanside,Housing Commission Manufactured Home Parks Ad Hoc Committee,C,Money and tenants,no,"Housing money, affordable housing rules and tenant policy"
+Oceanside,Project Specific Review Committee; Redevelopment Advisory Committee,C,Land use,no,Listed on Legistar; may be dormant
+Oceanside,Rehabilitation Loan Review Committee,D,Other,no,No housing or transport role
+Oceanside,Relocation Appeals Board,C,Money and tenants,no,Hears tenant relocation benefit appeals
+Oceanside,Buena Vista Lagoon Joint Powers Committee,D,Other,stored via Carlsbad,No housing or transport role
+Oceanside,"Commission on Aging, Community Relations, Youth, Arts, Library, Parks, Police and Fire, Harbor and Beaches",D,Other,"fetched, not sent to the model",No housing or transport role
+Oceanside,Small Craft Harbor District (Council is the board),D,Other,no,No housing or transport role
+Carlsbad,City Council,A,Land use,yes,"Final vote on zoning, the housing element, fees and street plans"
+Carlsbad,Planning Commission,A,Land use,yes,"Hears rezonings, permits and the housing element"
+Carlsbad,Housing Commission,B,Money and tenants,yes,"Housing money, affordable housing rules and tenant policy"
+Carlsbad,Traffic Safety and Mobility Commission,B,Mobility,yes,"Bike lanes, road diets, parking rules and parking money"
+Carlsbad,Historic Preservation Commission,B,Land use,yes,Historic listings can block or shrink projects
+Carlsbad,Growth Management Citizens Committee,B,Land use,yes,Carlsbad's growth caps and facility rules
+Carlsbad,Design Review Committee,B,Land use,yes,A discretionary step every project must clear
+Carlsbad,Agricultural Conversion Mitigation Fee Committee,D,Other,yes,No housing or transport role
+Carlsbad,Environmental Sustainability; Arts; Library; Parks; Senior; Community-Police; Investment Review,D,Other,yes,Mixed list of advisory bodies with no land use role
+Carlsbad,Golf Lodging and Tourism BID boards,D,Other,yes,No housing or transport role
+Carlsbad,Palomar Airport Advisory Committee,C,Land use,no,McClellan-Palomar land use and noise; touches nearby zoning
+Carlsbad,City/School Committee,D,Other,no,No housing or transport role
+Carlsbad,Carlsbad Municipal Water District (Council is the board),B,Cost and capacity,partly (joint sessions),Council sits as the water or sewer board
+Encinitas,City Council,A,Land use,yes,"Final vote on zoning, the housing element, fees and street plans"
+Encinitas,Planning Commission,A,Land use,yes,"Hears rezonings, permits and the housing element"
+Encinitas,Zoning Administrator hearings,B,Land use,yes,A discretionary step every project must clear
+Encinitas,Mobility and Traffic Safety Commission,B,Mobility,yes,"Bike lanes, road diets, parking rules and parking money"
+Encinitas,Housing Authority,B,Money and tenants,yes,"Housing money, affordable housing rules and tenant policy"
+Encinitas,San Dieguito Water District (Council is the board),B,Cost and capacity,yes,Council sits as the water or sewer board
+Encinitas,Environmental; Public Health and Safety; Business; Arts; Parks; Senior; Youth; Urban Forest Advisory,D,Other,yes,No housing or transport role
+Encinitas,Encinitas Ranch Golf Authority,D,Other,yes,No housing or transport role
+Solana Beach,City Council,A,Land use,yes,"Final vote on zoning, the housing element, fees and street plans"
+Solana Beach,View Assessment Commission,B,Land use,yes (37 meetings stored),Can cut a home's height on a neighbor's view claim
+Solana Beach,Climate and Resiliency Commission,C,Mobility,yes,"Climate plans can push transit and infill, or block projects"
+Solana Beach,Budget and Finance; Parks; Public Arts,D,Other,yes,No housing or transport role
+Solana Beach,Business Liaison and School Relations standing committees,D,Other,yes,No housing or transport role
+Del Mar,City Council,A,Land use,yes,"Final vote on zoning, the housing element, fees and street plans"
+Del Mar,Planning Commission,A,Land use,yes,"Hears rezonings, permits and the housing element"
+Del Mar,Design Review Board,B,Land use,yes,A discretionary step every project must clear
+Del Mar,Citizens' Participation Program (pre-application project meetings),B,Land use,yes,A discretionary step every project must clear
+Del Mar,Traffic and Parking Advisory Committee,B,Mobility,yes,"Bike lanes, road diets, parking rules and parking money"
+Del Mar,Administrative Hearings,C,Land use,yes,Hears code and permit appeals
+Del Mar,Lagoon; Sustainability; Undergrounding; Finance; Parks; Measure Q,D,Other,yes,Mixed list of advisory bodies with no land use role
+Del Mar,Shores Park Master Plan Ad-hoc Advisory Committee,C,Public land,yes (4 meetings),Plans a city-owned site
+San Marcos,City Council,A,Land use,yes,"Final vote on zoning, the housing element, fees and street plans"
+San Marcos,Planning Commission,A,Land use,no,"Hears rezonings, permits and the housing element"
+San Marcos,Traffic Commission,C,Mobility,no,Traffic control requests; little say over street design
+San Marcos,Climate Action Plan committee,C,Mobility,no,Climate plans can push transit and infill
+San Marcos,Mobile Home Rent (review board),C,Money and tenants,2 meetings stored,Rent rules for mobile home parks
+San Marcos,Budget Review; Measure Q Oversight; Parks and Recreation; Youth; Community Foundation,D,Other,no,No housing or transport role
+San Marcos,"San Marcos Fire Department (Council is the board, per LAFCO)",D,Other,no,No housing or transport role
+Vista,City Council,A,Land use,yes,"Final vote on zoning, the housing element, fees and street plans"
+Vista,Planning Commission,A,Land use,yes,"Hears rezonings, permits and the housing element"
+Vista,Traffic Commission,C,Mobility,no,Traffic control requests; little say over street design
+Vista,Mobile Home Park Review Board,B,Money and tenants,no,Mobile home rent rules; parks are a large stock of unsubsidized affordable homes
+Vista,Homelessness Commission,C,Money and tenants,no,Advises on homelessness spending
+Vista,Community Development Block Grant committee,C,Money and tenants,no,Splits federal grant money
+Vista,Building Board of Appeals,C,Cost and capacity,no,Hears building code appeals; rarely used
+Vista,Downtown Vista Committee; Council Standing Committee on Homelessness,C,Money and tenants,no,Downtown plan and homelessness committees
+Vista,Community Safety; Environmental; Parks; Public Arts; Senior; Youth; Sales Tax Oversight; Investment Advisory,D,Other,no,No housing or transport role
+Vista,Central Vista BID,D,Other,no,No housing or transport role
+Vista,Buena Sanitation District (Council is the board),B,Cost and capacity,no,Council sits as the water or sewer board
+Escondido,City Council,A,Land use,yes,"Final vote on zoning, the housing element, fees and street plans"
+Escondido,Planning Commission,A,Land use,yes,"Hears rezonings, permits and the housing element"
+Escondido,Transportation Commission,B,Mobility,yes,"Bike lanes, road diets, parking rules and parking money"
+Escondido,Building Advisory and Appeals Board,C,Cost and capacity,yes (3),Hears building code appeals; 3 stored meetings
+Escondido,Historic Preservation Commission,B,Land use,configured; no stored meetings found,Historic listings can block or shrink projects
+Escondido,"Council subcommittees: housing, utilities, economic development, budget and others",C,Cost and capacity,yes,Includes a housing subcommittee; agendas are short
+Escondido,Library Board; Public Art Commission,D,Other,yes,No housing or transport role
+Poway,City Council,A,Land use,yes,"Final vote on zoning, the housing element, fees and street plans"
+Poway,Traffic Safety Committee,C,Mobility,no,Traffic control requests; little say over street design
+Poway,Budget Review Committee; Parks and Recreation Advisory Committee,D,Other,no,No housing or transport role
+Chula Vista,City Council,A,Land use,yes,"Final vote on zoning, the housing element, fees and street plans"
+Chula Vista,Planning Commission,A,Land use,yes,"Hears rezonings, permits and the housing element"
+Chula Vista,Housing and Homelessness Advisory Commission,B,Money and tenants,no,"Housing money, affordable housing rules and tenant policy"
+Chula Vista,Mobilehome Rent Review Commission,B,Money and tenants,no,Mobile home rent rules; parks are a large stock of unsubsidized affordable homes
+Chula Vista,Traffic Safety Commission,C,Mobility,no,Traffic control requests; little say over street design
+Chula Vista,Growth Management Oversight Commission,C,Land use,no,"On eScribe, missing from the official list; may be gone"
+Chula Vista,Board of Appeals and Advisors,C,Cost and capacity,no,Hears building code appeals; rarely used
+Chula Vista,Sustainability Commission,C,Mobility,no,Climate plans can push transit and infill
+Chula Vista,Parks and Recreation Commission,D,Other,no,No housing or transport role
+Chula Vista,"Measure A and Measure P oversight; Charter Review; Ethics; Library; Arts; Civil Service; Human Relations; Health, Wellness and Aging; Police advisory; Privacy; Veterans",D,Other,no,No housing or transport role
+Chula Vista,South County Higher Education task force; University Center Joint Task Force,C,Other,no,A university site plan; possibly finished
+National City,City Council,A,Land use,yes,"Final vote on zoning, the housing element, fees and street plans"
+National City,Planning Commission,A,Land use,no,"Hears rezonings, permits and the housing element"
+National City,National City Housing Authority (Council is the board),B,Money and tenants,no,"Housing money, affordable housing rules and tenant policy"
+National City,Successor Agency to the Redevelopment Agency,C,Public land,no,Holds or sells former redevelopment land
+National City,"Public Art; Parks, Recreation and Senior; Civil Service; Community and Police Relations",D,Other,no,No housing or transport role
+Imperial Beach,City Council,A,Land use,yes,"Final vote on zoning, the housing element, fees and street plans"
+Imperial Beach,Planning Commission (Council sits as it),A,Land use,"yes, inside Council meetings","Hears rezonings, permits and the housing element"
+Imperial Beach,Housing Authority (Council sits as it),B,Money and tenants,"yes, inside Council meetings","Housing money, affordable housing rules and tenant policy"
+Imperial Beach,Public Financing Authority; Successor Agency (Council sits as them),C,Public land,"yes, inside Council meetings",Holds or sells former redevelopment land
+Imperial Beach,Design Review Board,B,Land use,no,A discretionary step every project must clear
+Imperial Beach,Tidelands Advisory Committee,C,Land use,no,Advises on the waterfront tidelands
+Imperial Beach,Parks and Recreation Committee,D,Other,no,No housing or transport role
+Imperial Beach,Veterans and Military Affairs Committee,D,Other,no,No housing or transport role
+Imperial Beach,"Youth Advisory Committee (staff-run, Parks department)",D,Other,no,No housing or transport role
+Imperial Beach,Law Enforcement Ad Hoc Committee; other Council ad hoc committees,D,Other,no,No housing or transport role
+Coronado,City Council,A,Land use,yes,"Final vote on zoning, the housing element, fees and street plans"
+Coronado,Planning and Design Commission,A,Land use,partly; older Planning Commission and Design Review rows are stored,"Hears rezonings, permits and the housing element"
+Coronado,Board of Appeals,C,Cost and capacity,no,Hears building code appeals; rarely used
+Coronado,Auditing Committee,D,Other,no,No housing or transport role
+Coronado,Coronado Financing Authority (Council is the board),D,Other,no,No housing or transport role
+Coronado,Successor Agency to the Community Development Agency,C,Public land,inside Council,Holds or sells former redevelopment land
+Coronado,Historic Resource Commission,B,Land use,yes,Historic listings can block or shrink projects
+Coronado,Mobility Committee,C,Mobility,yes (2),Traffic control requests; little say over street design
+Coronado,Traffic Operations Committee,C,Mobility,yes (4),Traffic control requests; little say over street design
+Coronado,Street Tree Committee,D,Other,yes,No housing or transport role
+Coronado,Naval Complexes Coordinating Group,C,Other,yes,Navy base traffic and growth
+Coronado,Discover Coronado/CTID (tourism BID),D,Other,yes,No housing or transport role
+Coronado,Civil Service; Cultural Arts; Library; Parks,D,Other,yes,No housing or transport role
+El Cajon,City Council,A,Land use,yes,"Final vote on zoning, the housing element, fees and street plans"
+El Cajon,Planning Commission,A,Land use,yes,"Hears rezonings, permits and the housing element"
+El Cajon,Gillespie Field Development Council,C,Public land,no,Land around the County airport
+El Cajon,Successor Agency Oversight Board,C,Public land,no,Holds or sells former redevelopment land
+El Cajon,Public Safety Facility Financing Oversight Committee,D,Other,no,No housing or transport role
+El Cajon,Personnel Commission,D,Other,no,No housing or transport role
+El Cajon,Mission Trails Regional Park Citizens' Advisory Committee,D,Other,no,No housing or transport role
+El Cajon,Heartland Communications and Heartland Fire Training authorities,D,Other,no; agendas linked from El Cajon's commissions pages,No housing or transport role
+La Mesa,City Council,A,Land use,yes,"Final vote on zoning, the housing element, fees and street plans"
+La Mesa,Planning Commission,A,Land use,yes,"Hears rezonings, permits and the housing element"
+La Mesa,Design Review Board,B,Land use,no,A discretionary step every project must clear
+La Mesa,Mobility Commission,B,Mobility,no,"Bike lanes, road diets, parking rules and parking money"
+La Mesa,Community Parking Commission,B,Mobility,no,"Bike lanes, road diets, parking rules and parking money"
+La Mesa,Historic Preservation Commission,B,Land use,no,Historic listings can block or shrink projects
+La Mesa,Environmental Sustainability Commission,C,Mobility,no,Climate plans can push transit and infill
+La Mesa,Development Services Council Liaison Subcommittee (standing),B,Land use,no,Shapes permit speed and process
+La Mesa,Development Permit Process Improvement Subcommittee (standing),B,Land use,no,Shapes permit speed and process
+La Mesa,Future of MacArthur Park Subcommittee (standing),C,Public land,no,Plans a city park site
+La Mesa,Downtown Village Promotion; Public Art; Animal Welfare; Audit (standing subcommittees),D,Other,no,No housing or transport role
+La Mesa,Civic Center Master Plan (ad hoc),C,Public land,no,City land that could hold homes
+La Mesa,Climate Action Plan Update (ad hoc),C,Mobility,no,Climate plans can push transit and infill
+La Mesa,Review of the Design Review Board (ad hoc),B,Land use,no,A discretionary step every project must clear
+La Mesa,"Other ad hoc subcommittees: career expo, America 250, child-friendly city, emergency preparedness, Council-item policy",D,Other,no,No housing or transport role
+La Mesa,Arts and Culture; Community Police Oversight Board; Community Relations and Veterans; Parks and Recreation; Personnel Appeals Board; Youth Advisory,D,Other,no,No housing or transport role
+La Mesa,Harry Griffen Regional Park JPA,D,Other,no,No housing or transport role
+La Mesa,La Mesa Successor Agency (Council is the board),C,Public land,inside Council,Holds or sells former redevelopment land
+Santee,City Council,A,Land use,yes,"Final vote on zoning, the housing element, fees and street plans"
+Santee,Manufactured Home Fair Practices Commission,B,Money and tenants,no,Mobile home rent rules; parks are a large stock of unsubsidized affordable homes
+Santee,CDC Successor Agency,C,Public land,no,Holds or sells former redevelopment land
+Santee,Highway 52 Coalition,C,Mobility,no,Traffic control requests; little say over street design
+Santee,Council and Santee School District Conference Committee,D,Other,no,No housing or transport role
+Santee,Community Oriented Policing; Park and Recreation; Salary Setting,D,Other,no,No housing or transport role
+Lemon Grove,City Council,A,Land use,yes,"Final vote on zoning, the housing element, fees and street plans"
+Lemon Grove,Planning Commission,A,Land use,yes,"Hears rezonings, permits and the housing element"
+Lemon Grove,Council and school district joint meetings,D,Other,yes,No housing or transport role
+Lemon Grove,Community Advisory Commission,D,Other,no,No housing or transport role
+Lemon Grove,Lemon Grove Sanitation District (Council is the board),B,Cost and capacity,no,Council sits as the water or sewer board
+Lemon Grove,Lemon Grove Roadway Lighting District (Council is the board),D,Other,no,No housing or transport role
+San Diego,Mobility Board,B,Mobility,no,"Bike lanes, road diets, parking rules and parking money"
+San Diego,La Jolla Shores Planned District Advisory Board,B,Land use,no,A discretionary step every project must clear
+San Diego,"Uptown Community Parking District board, with Hillcrest and Bankers Hill subcommittees",B,Mobility,no,"Bike lanes, road diets, parking rules and parking money"
+San Diego,"Downtown, Mid-City and Pacific Beach parking district boards",B,Mobility,no,"Bike lanes, road diets, parking rules and parking money"
+San Diego,Old Town parking committee; Kearny Mesa and San Ysidro parking districts (not yet running),C,Mobility,no,"Bike lanes, road diets, parking rules and parking money"
+San Diego,Board of Building Appeals and Advisors,C,Cost and capacity,no,Hears building code appeals; rarely used
+San Diego,Independent Rates Oversight Committee,C,Cost and capacity,no,Water and sewer rates and capital plans
+San Diego,Otay Mesa Enhanced Infrastructure Financing District Authority,C,Cost and capacity,no,Tax increment for Otay Mesa infrastructure
+San Diego,Parks and Recreation Board; Mission Bay Park Committee; Balboa Park Committee,D,Other,no,No housing or transport role
+San Diego,Consolidated Plan Advisory Board,B,Money and tenants,no,"Housing money, affordable housing rules and tenant policy"
+San Diego,Community Reinvestment Review Advisory Committee,C,Money and tenants,no,"Housing money, affordable housing rules and tenant policy"
+San Diego,Climate Advisory Board; Resiliency Advisory Board; Community Forest Advisory Board,C,Mobility,no,Climate plans can push transit and infill
+San Diego,Airports Advisory Committee,D,Other,no,No housing or transport role
+San Diego,"Metro Wastewater JPA, Metro Commission and Metro TAC",B,Cost and capacity,no,Twelve agencies' share of the regional sewer system; drives sewer fees
+San Diego,"18 business improvement districts, including the Downtown property district",C,Land use,no,Merchant groups; often weigh in on parking and bike lanes
+San Diego,Maintenance assessment districts,D,Other,no,No committee of its own; budgets go to Council
+San Diego,Old Town Planned District Design Review Board,X,Defunct,no,Ended or dormant
+San Diego,Technical Advisory Ad Hoc Committee (Development Services),B,Land use,no,Shapes permit speed and process
+San Diego,Wetlands Advisory Board,X,Defunct,no,Ended or dormant
+San Diego,"Historical Resources Board subcommittees: design, policy, archaeological",C,Land use,no,Prepare designations for the full Historical Resources Board
+San Diego,Regional Park Improvement Fund Oversight Committee,C,Other,no,Spends regional park money
+San Diego,Municipal Golf Committee; Senior Affairs Advisory Board,D,Other,no,No housing or transport role
+San Diego,Mission Trails Regional Park Task Force and Citizens' Advisory Committee,D,Other,no,No housing or transport role
+San Diego,Otay Valley Regional Park Policy Committee and Citizens' Advisory Committee (JPA with County and Chula Vista),D,Other,no,No housing or transport role
+San Diego,"Open space advisory committees: Black Mountain, Los Peñasquitos, Marian Bear, Open Space Canyons, Tecolote",D,Other,no,No housing or transport role
+San Diego,"55 community recreation groups, listed below",D,Other,no,No housing or transport role
+San Diego,Downtown Property and Business Improvement District (San Diego Downtown Partnership),C,Land use,no,Merchant groups; often weigh in on parking and bike lanes
+San Diego,"Other 25 boards (ethics, police, retirement, arts, library, golf, youth and others)",D,Other,no,No housing or transport role
+District,Alpine Fire Protection District,C,Cost and capacity,no,"Adopts local fire code amendments: access roads, sprinklers, fuel zones"
+District,Bonita-Sunnyside Fire Protection District,C,Cost and capacity,no,"Adopts local fire code amendments: access roads, sprinklers, fuel zones"
+District,Borrego Water District,D,Cost and capacity,no,Rural or single-neighborhood service area; no infill pressure
+District,Canebrake (County) Water District,D,Cost and capacity,no,Rural or single-neighborhood service area; no infill pressure
+District,Cuyamaca Water District,D,Cost and capacity,no,Rural or single-neighborhood service area; no infill pressure
+District,Deer Spring Fire Protection District,C,Cost and capacity,no,"Adopts local fire code amendments: access roads, sprinklers, fuel zones"
+District,Descanso Community Water District,D,Cost and capacity,no,Rural or single-neighborhood service area; no infill pressure
+District,Fairbanks Ranch Community Services District,D,Cost and capacity,no,Rural or single-neighborhood service area; no infill pressure
+District,Fallbrook Regional Health District,D,Other,no,No housing or transport role
+District,Fallbrook Public Utility District,C,Cost and capacity,no,"Fees and capacity for rural or exurban growth, not infill"
+District,Casa de Playa Geologic Hazard Abatement District (GHAD),D,Other,no,No housing or transport role
+District,Grossmont Health Care District,D,Other,no,No housing or transport role
+District,Helix Water District,B,Cost and capacity,no,Sets connection fees and issues will-serve letters for infill
+District,Jacumba Community Services District,D,Cost and capacity,no,Rural or single-neighborhood service area; no infill pressure
+District,Julian Community Services District,D,Cost and capacity,no,Rural or single-neighborhood service area; no infill pressure
+District,Lake Cuyamaca Recreation and Park District,D,Other,no,No housing or transport role
+District,Lakeside Fire Protection District,C,Cost and capacity,no,"Adopts local fire code amendments: access roads, sprinklers, fuel zones"
+District,Lakeside Water District,C,Cost and capacity,no,"Fees and capacity for rural or exurban growth, not infill"
+District,Leucadia Wastewater District,B,Cost and capacity,no,Sets connection fees and issues will-serve letters for infill
+District,Lower Sweetwater Fire Protection District,C,Cost and capacity,no,"Adopts local fire code amendments: access roads, sprinklers, fuel zones"
+District,Majestic Pines Community Services District,D,Cost and capacity,no,Rural or single-neighborhood service area; no infill pressure
+District,Metropolitan Water District of Southern California,D,Cost and capacity,no,Rural or single-neighborhood service area; no infill pressure
+District,Mission Resource Conservation District,D,Other,no,No housing or transport role
+District,Mootamai Municipal Water District,D,Cost and capacity,no,Rural or single-neighborhood service area; no infill pressure
+District,Morro Hills Community Services District,D,Cost and capacity,no,Rural or single-neighborhood service area; no infill pressure
+District,North County Cemetery District,D,Other,no,No housing or transport role
+District,North County Fire Protection District,C,Cost and capacity,no,"Adopts local fire code amendments: access roads, sprinklers, fuel zones"
+District,North County Transit District,A,Mobility,yes (60),Runs North County transit and owns station land for homes
+District,Oceanus Geologic Hazard Abatement District (GHAD),D,Other,no,No housing or transport role
+District,Olivenhain Municipal Water District,B,Cost and capacity,no,Sets connection fees and issues will-serve letters for infill
+District,Otay (Municipal) Water District,B,Cost and capacity,no,Sets connection fees and issues will-serve letters for infill
+District,Padre Dam Municipal Water District,B,Cost and capacity,no,Sets connection fees and issues will-serve letters for infill
+District,Palomar Health,D,Other,no,No housing or transport role
+District,Pauma Municipal Water District,D,Cost and capacity,no,Rural or single-neighborhood service area; no infill pressure
+District,Pauma Valley Community Services District,D,Cost and capacity,no,Rural or single-neighborhood service area; no infill pressure
+District,Pomerado Cemetery District,D,Other,no,No housing or transport role
+District,Questhaven Municipal Water District,D,Cost and capacity,no,Rural or single-neighborhood service area; no infill pressure
+District,Rainbow Municipal Water District,C,Cost and capacity,no,"Fees and capacity for rural or exurban growth, not infill"
+District,Ramona Cemetery District,D,Other,no,No housing or transport role
+District,Ramona Municipal Water District,C,Cost and capacity,no,"Fees and capacity for rural or exurban growth, not infill"
+District,Rancho Santa Fe Community Services District,D,Cost and capacity,no,Rural or single-neighborhood service area; no infill pressure
+District,Rancho Santa Fe Fire Protection District,C,Cost and capacity,no,"Adopts local fire code amendments: access roads, sprinklers, fuel zones"
+District,Resource Conservation District of Greater San Diego,D,Other,no,No housing or transport role
+District,Rincon Del Diablo Municipal Water District,B,Cost and capacity,no,Serves parts of Escondido and San Marcos
+District,Rincon Ranch Community Services District,D,Cost and capacity,no,Rural or single-neighborhood service area; no infill pressure
+District,San Diego County Water Authority,B,Cost and capacity,no,Sets connection fees and issues will-serve letters for infill
+District,San Diego Unified Port District,A,Land use,no,"Plans and leases waterfront land in five cities, including housing on Port land"
+District,San Luis Rey Municipal Water District,D,Cost and capacity,no,Rural or single-neighborhood service area; no infill pressure
+District,San Miguel Consolidated Fire Protection District,C,Cost and capacity,no,"Adopts local fire code amendments: access roads, sprinklers, fuel zones"
+District,Santa Fe Irrigation District,B,Cost and capacity,no,Sets connection fees and issues will-serve letters for infill
+District,South Bay Water District,B,Cost and capacity,no,Sets connection fees and issues will-serve letters for infill
+District,Tri-City Medical Center,D,Other,no,No housing or transport role
+District,Upper San Luis Rey Resource Conservation District,D,Other,no,Rural or single-neighborhood service area; no infill pressure
+District,Vallecitos Water District,B,Cost and capacity,no,Sets connection fees and issues will-serve letters for infill
+District,Valley Center Cemetery District,D,Other,no,No housing or transport role
+District,Valley Center Fire Protection District,C,Cost and capacity,no,"Adopts local fire code amendments: access roads, sprinklers, fuel zones"
+District,Valley Center Municipal Water District,C,Cost and capacity,no,"Fees and capacity for rural or exurban growth, not infill"
+District,Vista Fire Protection District,C,Cost and capacity,no,"Adopts local fire code amendments: access roads, sprinklers, fuel zones"
+District,Vista Irrigation District,B,Cost and capacity,no,Sets connection fees and issues will-serve letters for infill
+District,Whispering Palms Community Services District,D,Cost and capacity,no,Rural or single-neighborhood service area; no infill pressure
+District,Wynola Water District,D,Cost and capacity,no,Rural or single-neighborhood service area; no infill pressure
+District,Yuima Municipal Water District,D,Cost and capacity,no,Rural or single-neighborhood service area; no infill pressure
+District,Buena Sanitation District,B,Cost and capacity,no,Sets connection fees and issues will-serve letters for infill
+District,Carlsbad Municipal Water District,B,Cost and capacity,no,Sets connection fees and issues will-serve letters for infill
+District,County Service Area No. 17 (San Dieguito Paramedic),D,Other,no,No housing or transport role
+District,County Service Area No. 26 (Rancho San Diego),D,Other,no,No housing or transport role
+District,County Service Area No. 81 (Fallbrook Local Parks),D,Other,no,No housing or transport role
+District,County Service Area No. 83 (San Dieguito Local Parks),D,Other,no,No housing or transport role
+District,County Service Area No. 122 (Otay East Mesa),C,Cost and capacity,no,Sets connection fees and issues will-serve letters for infill
+District,County Service Area No. 128 (San Miguel Local Park),D,Other,no,No housing or transport role
+District,County Service Area No. 135 (Regional Communications),D,Other,no,No housing or transport role
+District,County Service Area No. 136 (Sundance Detention Basin),D,Other,no,No housing or transport role
+District,County Service Area No. 137 (Live Oak Springs),D,Other,no,No housing or transport role
+District,County Service Area No. 138 (Valley Center Parks and Recreation),D,Other,no,No housing or transport role
+District,Lemon Grove Roadway Lighting District,D,Other,no,No housing or transport role
+District,Lemon Grove (County) Sanitation District,B,Cost and capacity,no,Sets connection fees and issues will-serve letters for infill
+District,Oceanside Small Craft Harbor District,D,Other,no,No housing or transport role
+District,San Diego County Fire Protection District,C,Cost and capacity,no,"Adopts local fire code amendments: access roads, sprinklers, fuel zones"
+District,San Diego County Flood Control District,D,Other,no,No housing or transport role
+District,San Diego County Sanitation District,B,Cost and capacity,no,Sets connection fees and issues will-serve letters for infill
+District,San Diego County Street Lighting Maintenance District,D,Other,no,No housing or transport role
+District,San Dieguito (Irrigation) Water District,B,Cost and capacity,no,Sets connection fees and issues will-serve letters for infill
+District,San Marcos Fire Department,C,Cost and capacity,no,"Adopts local fire code amendments: access roads, sprinklers, fuel zones"
+District,Coachella Valley Water District,D,Cost and capacity,no,Rural or single-neighborhood service area; no infill pressure
+Regional,Sweetwater Authority,B,Cost and capacity,no,Water or sewer capacity and rates behind fees
+Regional,Encina Wastewater Authority,B,Cost and capacity,no,Water or sewer capacity and rates behind fees
+Regional,San Elijo Joint Powers Authority,C,Other,no,Sewer for Encinitas and Solana Beach; small
+Regional,San Diego Housing Commission,B,Money and tenants,yes,"Housing vouchers, public land and subsidy awards"
+Regional,Housing Authority of the County of San Diego,B,Money and tenants,no,"Housing vouchers, public land and subsidy awards"
+Regional,Regional Task Force on Homelessness,C,Money and tenants,no,Regional homelessness data and federal money
+Regional,Countywide Redevelopment Successor Agency Oversight Board,C,Public land,no,Holds or sells former redevelopment land
+Regional,San Diego Community Power,D,Other,no,No housing or transport role
+Regional,Clean Energy Alliance,D,Other,no,No housing or transport role
+Regional,San Dieguito River Park JPA,D,Other,no,No housing or transport role
+Regional,Buena Vista Lagoon Joint Powers Committee,D,Other,no,No housing or transport role
+Regional,Chula Vista Bayfront Facilities Financing Authority,C,Other,no,Finances Chula Vista Bayfront infrastructure
+Regional,Heartland Fire Training Authority; Heartland Communications Facility Authority,D,Other,no,No housing or transport role
+Regional,North County Dispatch JPA,D,Other,no,No housing or transport role
+Regional,"San Diego Regional Airport Authority, sitting as Airport Land Use Commission",A,Land use,no,As ALUC it can cap density and height near airports
+Regional,San Diego Tourism Marketing District,D,Other,no,No housing or transport role
+Regional,San Diego River Conservancy (state),D,Other,no,No housing or transport role
+Regional,"Regional Water Quality Control Board, San Diego Region (state)",C,Other,no,Stormwater permits add costs to every project
+Regional,California Coastal Commission (state; coastal zone),A,Land use,yes,Final say on coastal permits and local coastal plans
+Regional,San Diego Air Pollution Control District,D,Other,no,No housing or transport role
+Regional,22nd District Agricultural Association (state),A,Public land,no,"Runs the Del Mar Fairgrounds, the largest open site on the coast"
+School,San Diego Unified,C,Public land,no,Large landholder; can build workforce housing or sell surplus land
+School,Sweetwater Union High,C,Public land,no,Large landholder; can build workforce housing or sell surplus land
+School,Chula Vista Elementary,C,Public land,no,Large landholder; can build workforce housing or sell surplus land
+School,Poway Unified,C,Public land,no,Large landholder; can build workforce housing or sell surplus land
+School,Grossmont Union High,D,Public land,no,Small landholder
+School,Oceanside Unified,C,Public land,no,Large landholder; can build workforce housing or sell surplus land
+School,Vista Unified,D,Public land,no,Small landholder
+School,San Marcos Unified,D,Public land,no,Small landholder
+School,Escondido Union,D,Public land,no,Small landholder
+School,Escondido Union High,D,Public land,no,Small landholder
+School,Carlsbad Unified,D,Public land,no,Small landholder
+School,Encinitas Union,D,Public land,no,Small landholder
+School,San Dieguito Union High,D,Public land,no,Small landholder
+School,Cajon Valley Union,D,Public land,no,Small landholder
+School,La Mesa-Spring Valley,D,Public land,no,Small landholder
+School,Lemon Grove SD,D,Public land,no,Small landholder
+School,National SD,D,Public land,no,Small landholder
+School,South Bay Union,D,Public land,no,Small landholder
+School,San Ysidro SD,D,Public land,no,Small landholder
+School,Santee SD,D,Public land,no,Small landholder
+School,Coronado Unified,D,Public land,no,Small landholder
+School,Del Mar Union,D,Public land,no,Small landholder
+School,Solana Beach SD,D,Public land,no,Small landholder
+School,Cardiff SD,D,Public land,no,Small landholder
+School,Rancho Santa Fe SD,D,Public land,no,Small landholder
+School,Ramona Unified,D,Public land,no,Small landholder
+School,Fallbrook Union Elementary,D,Public land,no,Small landholder
+School,Fallbrook Union High,D,Public land,no,Small landholder
+School,Bonsall Unified,D,Public land,no,Small landholder
+School,Valley Center-Pauma Unified,D,Public land,no,Small landholder
+School,Alpine Union,D,Public land,no,Small landholder
+School,Lakeside Union,D,Public land,no,Small landholder
+School,Jamul-Dulzura Union,D,Public land,no,Small landholder
+School,Dehesa SD,D,Public land,no,Small landholder
+School,Mountain Empire Unified,D,Public land,no,Small landholder
+School,Julian Union Elementary,D,Public land,no,Small landholder
+School,Julian Union High,D,Public land,no,Small landholder
+School,Borrego Springs Unified,D,Public land,no,Small landholder
+School,Spencer Valley SD,D,Public land,no,Small landholder
+School,Vallecitos SD,D,Public land,no,Small landholder
+School,Warner Unified,D,Public land,no,Small landholder
+School,San Pasqual Union,D,Public land,no,Small landholder
+School,SDCOE,D,Public land,no,Small landholder
+School,San Diego CCD,C,Public land,no,Large landholder; can build workforce housing or sell surplus land
+School,Grossmont-Cuyamaca CCD,C,Public land,no,Large landholder; can build workforce housing or sell surplus land
+School,MiraCosta CCD,C,Public land,no,Large landholder; can build workforce housing or sell surplus land
+School,Palomar CCD,C,Public land,no,Large landholder; can build workforce housing or sell surplus land
+School,Southwestern CCD,C,Public land,no,Large landholder; can build workforce housing or sell surplus land
+Regional,MTS Board and Executive Committee,A,Mobility,no,Builds homes on transit or port land
+Regional,SANDAG Executive Committee and working groups,B,Mobility,no,Sets the board's agenda
+Regional,LAFCO,B,Land use,no,Annexations decide which city plans a site
+Regional,"County Planning Commission, Sanitation and Fire districts",A,Land use,no,Land use for the unincorporated county
+San Diego,City Council,A,Land use,yes,"Final vote on zoning, the housing element, fees and street plans"
+San Diego,Land Use and Housing Committee,A,Land use,yes,First Council hearing for housing and zoning ordinances
+San Diego,Active Transportation and Infrastructure Committee,B,Mobility,yes,"First Council hearing for bike, transit and street plans"
+San Diego,Planning Commission,A,Land use,yes,"Hears community plans, rezonings and the Land Development Code updates"
+San Diego,Hearing Officer,B,Land use,yes,Decides process 3 permits; a common appeal point
+San Diego,Historical Resources Board,B,Land use,yes,Historic designations can block or shrink projects
+San Diego,42 community planning groups and the Community Planners Committee,B,Land use,yes,Advisory votes on every discretionary project and plan update
+Regional,County Board of Supervisors,A,Land use,yes,"Land use for 500,000 unincorporated residents; County housing money"
+Regional,"SANDAG Board, Transportation and Regional Planning committees",A,Mobility,yes,"Regional plan, housing allocation and transit money"
