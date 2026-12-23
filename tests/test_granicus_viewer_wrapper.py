@@ -44,6 +44,28 @@ class ViewerWrapperTest(unittest.TestCase):
         self.assertEqual(get.call_count, 2)
         logged.assert_called_once()
 
+    def test_wrapper_to_other_host_is_not_followed(self):
+        evil = (b'<html><iframe NAME="DocumentViewerInternalFrame" '
+                b'SRC="https://other.example.org/x.pdf"></iframe></html>')
+        with mock.patch.object(civic_utils.http, "get",
+                               side_effect=[resp(evil, "text/html")]) as get, \
+                mock.patch.object(civic_utils, "log_failure") as logged, \
+                mock.patch.object(civic_utils, "save_failure_fixture", return_value=None):
+            ok = civic_utils.download_pdf(URL, self.dest)
+        self.assertFalse(ok)
+        self.assertEqual(get.call_count, 1)
+        logged.assert_called_once()
+
+    def test_empty_inner_response_writes_no_marker_and_logs(self):
+        ok, get, logged = self.run_dl(resp(b"", "text/html"))
+        self.assertFalse(ok)
+        self.assertFalse(civic_utils.nofile_marker(self.dest).exists())
+        logged.assert_called_once()
+
+    def test_failure_records_inner_url(self):
+        ok, get, logged = self.run_dl(resp(WRAPPER, "text/html"))
+        self.assertEqual(logged.call_args.kwargs["url"], INNER)
+
 
 if __name__ == "__main__":
     unittest.main()
