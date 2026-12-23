@@ -453,7 +453,10 @@ def _viewer_iframe_url(resp, url):
                   text, re.I)
     if not m:
         return None
-    return urljoin(url, html.unescape(m.group(1)))
+    inner = urljoin(url, html.unescape(m.group(1)))
+    if urlparse(inner).netloc != urlparse(url).netloc:
+        return None  # only follow a wrapper to its own host
+    return inner
 
 
 def download_pdf(url, dest_path, headers=None, verify=True):
@@ -499,7 +502,9 @@ def download_pdf(url, dest_path, headers=None, verify=True):
             print(f"  download: kept a .docx as text for {url}", flush=True)
             return True
         inner = _viewer_iframe_url(resp, url)
+        fetched = url
         if inner:
+            fetched = inner
             # Granicus MetaViewer serves a wrapper page; the file is at the iframe src.
             # One hop only, so a wrapper pointing at itself cannot loop.
             resp = http.get(inner, timeout=60, headers=hdrs, allow_redirects=True,
@@ -510,7 +515,7 @@ def download_pdf(url, dest_path, headers=None, verify=True):
             if _save_docx(resp.content, dest_path):
                 print(f"  download: kept a .docx as text for {url}", flush=True)
                 return True
-        if resp.status_code == 200 and not resp.content:
+        if resp.status_code == 200 and not resp.content and not inner:
             # A listed file the source serves as an empty 200 has no file behind it:
             # 29 Oceanside records-site blobs from 2020-22 do (checked 2026-12-04;
             # every other blob downloads). Not a failure to page anyone about, and
@@ -520,11 +525,11 @@ def download_pdf(url, dest_path, headers=None, verify=True):
             print(f"  download: source has no file (empty 200) for {url}", flush=True)
             return False
         print(f"  download: non-PDF response ({resp.status_code}, "
-              f"{resp.headers.get('Content-Type', '?')}) for {url}", flush=True)
+              f"{resp.headers.get('Content-Type', '?')}) for {fetched}", flush=True)
         agency = _agency_from_path(dest_path)
-        fixture = save_failure_fixture(agency, url, response=resp,
+        fixture = save_failure_fixture(agency, fetched, response=resp,
                                        request_headers=hdrs, phase="download")
-        log_failure(agency, "download", url=url, status=resp.status_code,
+        log_failure(agency, "download", url=fetched, status=resp.status_code,
                     msg="non-PDF response", fixture=fixture)
         return False
     except Exception as e:
