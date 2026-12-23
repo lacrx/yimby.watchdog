@@ -61,6 +61,7 @@ python transforms/housing_projects.py --stats  # show match rates + top projects
 # Pipeline health checks
 python pipeline_preflight.py
 python pipeline_doctor.py
+python scripts/watchdog_report.py --days 7    # how it ran: runs, errors, new docs, backlog, burn (JSON, read-only)
 
 # Estimate extraction volume for rollout planning
 python pipeline_estimate.py                    # tallies since earliest enabled_date
