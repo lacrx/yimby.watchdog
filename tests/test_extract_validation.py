@@ -97,6 +97,37 @@ class UntrackedBody(unittest.TestCase):
                 self.assertTrue(es.untracked_body(Path("a-agenda-part03.txt")))
                 self.assertIsNone(es.untracked_body(Path("b-agenda.txt")))
 
+    def test_dated_and_amended_titles_match_but_longer_names_do_not(self):
+        skip = {"youth commission", "arts commission"}
+        self.assertTrue(es._skipped_by("Youth Commission - March 1, 2023", skip))
+        self.assertTrue(es._skipped_by("Amended Youth Commission Special Meeting", skip))
+        self.assertFalse(es._skipped_by("Arts Commissioners Forum", skip))
+        self.assertFalse(es._skipped_by("Planning Commission", skip))
+
+    def test_skip_unwatched_marks_backlog_and_unmarks_when_watched_again(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            docs = root / "documents"
+            docs.mkdir()
+            (root / "doc-index.json").write_text(json.dumps({"documents": {
+                "a-agenda.txt": {"body": "Library Board of Trustees - Jan 5, 2026"},
+                "b-agenda.txt": {"body": "Planning Commission"}}}))
+            for n in ("a-agenda.txt", "b-agenda.txt"):
+                (docs / n).write_text("text")
+            structured = root / "structured"
+            structured.mkdir()
+            agencies = {"x": {"skip_extract_bodies": ["Library Board of Trustees"]}}
+            with mock.patch.object(es, "load_agencies", return_value=agencies), \
+                    mock.patch.object(es, "agency_data_dir", return_value=root), \
+                    mock.patch.object(es, "agency_docs_dir", return_value=docs), \
+                    mock.patch.object(es, "STRUCTURED_DIR", structured), \
+                    mock.patch.object(es, "_untracked", None):
+                es.cmd_skip_unwatched(Namespace(dry_run=False))
+                self.assertTrue(es.has_skip_marker(docs / "a-agenda.txt"))
+                self.assertFalse(es.has_skip_marker(docs / "b-agenda.txt"))
+                es._untracked = {}  # the body is watched again
+                self.assertFalse(es.has_skip_marker(docs / "a-agenda.txt"))
+
 
 class OcrNoise(unittest.TestCase):
     def test_noise_is_garbled_and_real_text_is_not(self):

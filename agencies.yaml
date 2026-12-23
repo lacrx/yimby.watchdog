@@ -48,6 +48,10 @@ agencies:
       - Arts Commission
       - Parks and Recreation Commission
       - Police and Fire Commission
+      # Added 2026-12-23: no housing or transport role, 0% housing items.
+      - Citizen Investment Oversight Committee
+      - Measure X Citizen Oversight Committee
+      - Buena Vista Lagoon Joint Powers Committee
     deep_fetch: true
     permits:
       platform: etrakit
@@ -74,6 +78,22 @@ agencies:
 
   carlsbad:
     name: City of Carlsbad
+    # Not watched (2026-12-23): no land use, housing or transport power and under 10%
+    # of stored records with a housing item. Fetched, never extracted. See
+    # sources/san-diego-county/watch-list.md.
+    skip_extract_bodies:
+      - Arts Commission
+      - Library Board of Trustees
+      - "Parks & Recreation Commission"
+      - "Special Parks & Recreation Commission"
+      - Golf Lodging Business Improvement District
+      - Tourism Business Improvement District Advisory Board
+      - Investment Review Board
+      - Agricultural Conversion Mitigation
+      - Buena Vista Lagoon Joint Powers
+      - Fire Station 2 Public Art Advisory Subcommittee
+      - Special Public Art Advisory Subcommittee
+      - City Council Special Meeting - Citizens of the Year
     # Absolute floor for how far back we hold this agency, not a rolling
     # window. Carlsbad had no lookback at all, so it silently inherited the
     # global 1-year default, which is why same-day meetings older than that
@@ -154,6 +174,25 @@ agencies:
 
   encinitas:
     name: City of Encinitas
+    # Not watched (2026-12-23): no land use, housing or transport power and under 10%
+    # of stored records with a housing item. Fetched, never extracted. See
+    # sources/san-diego-county/watch-list.md.
+    skip_extract_bodies:
+      - Arts Commission
+      - Commission for the Arts
+      - Cultural Tourism Committee
+      - Encinitas Ranch Golf Authority
+      - Environmental Commission
+      - Parks and Recreation Commission
+      - Public Health and Safety Commission
+      - Senior Citizen Commission
+      - Senior Commission
+      - Skate Feature Committee
+      - Urban Forest Advisory Committee
+      - Youth Commission
+      - School District Liaison Committee
+      - Leucadia Oaks Native Plant Demonstration Garden
+      - Cannabis Lottery
     region: north_county_coastal
     platform: granicus
     base_url: https://encinitas.granicus.com
@@ -165,6 +204,16 @@ agencies:
 
   solana_beach:
     name: City of Solana Beach
+    # Not watched (2026-12-23): no land use, housing or transport power and under 10%
+    # of stored records with a housing item. Fetched, never extracted. See
+    # sources/san-diego-county/watch-list.md.
+    skip_extract_bodies:
+      - "Budget & Finance"
+      - Business Liaison Council
+      - "Parks & Recreation"
+      - Public Arts Commission
+      - School Relations
+      - "Fire Department Governance & Organizational Evaluation Council"
     region: north_county_coastal
     platform: solana_drupal
     base_url: https://cityofsolanabeach.ca.gov
@@ -192,6 +241,15 @@ agencies:
 
   del_mar:
     name: City of Del Mar
+    # Not watched (2026-12-23): no land use, housing or transport power and under 10%
+    # of stored records with a housing item. Fetched, never extracted. See
+    # sources/san-diego-county/watch-list.md.
+    skip_extract_bodies:
+      - Measure Q Citizen Oversight Committee
+      - "Parks & Recreation Committee"
+      - Undergrounding Program Advisory Committee
+      - "Fire Department Management Governance & Organizational Evaluation City Council Subcommittee"
+      - Lagoon Committee
     region: north_county_coastal
     platform: civicplus
     base_url: https://www.delmar.ca.us
@@ -227,6 +285,18 @@ agencies:
 
   escondido:
     name: City of Escondido
+    # Not watched (2026-12-23): no land use, housing or transport power and under 10%
+    # of stored records with a housing item. Fetched, never extracted. See
+    # sources/san-diego-county/watch-list.md.
+    skip_extract_bodies:
+      - Library Board of Trustees
+      - Public Art Commission
+      - Pacsm
+      - Ccsm
+      - Rms
+      - Bocsm
+      - Cssm
+      - Budget Subcommittee
     region: north_county_inland
     platform: municode
     base_url: https://escondido-ca.municodemeetings.com
@@ -324,6 +394,17 @@ agencies:
 
   san_diego:
     name: City of San Diego
+    # Not watched (2026-12-23): no land use, housing or transport power and under 10%
+    # of stored records with a housing item. Fetched, never extracted. See
+    # sources/san-diego-county/watch-list.md.
+    skip_extract_bodies:
+      - Audit Committee
+      - "Budget & Government Efficiency Committee"
+      - Budget Review Committee
+      - Public Safety Committee
+      - Rules Committee
+      - "Economic Development & Intergovernmental Relations Committee"
+      - Ad Hoc Committee on the Recruitment of the Executive Director of the Commission on Police Practices
     region: central
     platform: granicus
     base_url: https://sandiego.granicus.com
@@ -375,6 +456,13 @@ agencies:
 
   el_cajon:
     name: City of El Cajon
+    # Not watched (2026-12-23): no land use, housing or transport power and under 10%
+    # of stored records with a housing item. Fetched, never extracted. See
+    # sources/san-diego-county/watch-list.md.
+    skip_extract_bodies:
+      - Personnel Commission
+      - "City Council's Fire Department Coverage Workshop"
+      - "City Council's Downtown Car Show & Downtown El Cajon Property-Based Improvement District Workshop"
     region: east_county
     platform: elcajon_cms
     base_url: https://www.elcajon.gov
@@ -409,6 +497,11 @@ agencies:
 
   lemon_grove:
     name: City of Lemon Grove
+    # Not watched (2026-12-23): no land use, housing or transport power and under 10%
+    # of stored records with a housing item. Fetched, never extracted. See
+    # sources/san-diego-county/watch-list.md.
+    skip_extract_bodies:
+      - "Special Joint Meeting - City Council & School Board"
     region: east_county
     platform: lemon_grove_events
     base_url: https://events.lemongrove.ca.gov
