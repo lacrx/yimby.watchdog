@@ -13,6 +13,7 @@ Agencies move platforms, so check the agenda page before you build a scraper.
 | `bodies.md` | City by city, every board, commission and committee, with its agenda system and whether the watchdog stores it. Also covers the 84 LAFCO special districts, 48 school and college boards, joint powers authorities and state bodies. |
 | `yimby-tiers.md` | Each body ranked A to D for housing, land use and transport, with the reason and the cheapest bodies to add. |
 | `yimby-tiers.csv` | The same ranking as a table: place, name, tier, lane, stored, why. |
+| `watch-list.md` | Each stored body graded watch or not, with the rule, its housing share and the bodies under `skip_extract_bodies`. |
 
 ## The count
 

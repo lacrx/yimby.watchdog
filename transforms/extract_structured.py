@@ -1122,6 +1122,13 @@ def load_doc_index():
 _untracked = None
 
 
+def _skipped_by(body, skip):
+    """True when `body` is a listed body: equal to an entry, or the entry followed by a
+    space ("Youth Commission - March 1, 2023"). A leading "Amended" is ignored."""
+    b = re.sub(r"^amended\s+", "", body.strip().lower())
+    return any(b == s or b.startswith(s + " ") for s in skip)
+
+
 def untracked_body(source_path):
     """The body name when this source belongs to a body its agency lists under
     skip_extract_bodies, else None. Such docs stay fetched but are never sent to the
@@ -1142,7 +1149,7 @@ def untracked_body(source_path):
                 continue
             for fname, info in docs.items():
                 body = (info or {}).get("body") or ""
-                if body.lower() in skip:
+                if _skipped_by(body, skip):
                     _untracked[fname] = body
     # A split part (x-part02.txt) is indexed under its parent's name.
     return _untracked.get(re.sub(r"-part\d+\.txt$", ".txt", source_path.name))
@@ -1468,7 +1475,29 @@ def has_skip_marker(source_path):
                 return False
         except (ValueError, TypeError):
             pass
-    return True
+    # A body_not_tracked marker lapses once the body is watched again.
+    return reason != "body_not_tracked" or bool(untracked_body(source_path))
+
+
+def cmd_skip_unwatched(args):
+    """Mark every unextracted doc of an unwatched body (skip_extract_bodies) skipped,
+    so the backlog drops them now instead of one at a time during extraction."""
+    extracted = {f.stem for f in STRUCTURED_DIR.glob("*.json")}
+    counts = {}
+    for slug in load_agencies(enabled_only=True):
+        ddir = agency_docs_dir(slug)
+        if not ddir.exists():
+            continue
+        for f in ddir.glob("*.txt"):
+            if f.stem in extracted or has_skip_marker(f) or not untracked_body(f):
+                continue
+            if not args.dry_run:
+                write_skip_marker(f, "body_not_tracked")
+            counts[slug] = counts.get(slug, 0) + 1
+    for slug, n in sorted(counts.items()):
+        print(f"  {slug}: {n}")
+    verb = "Would mark" if args.dry_run else "Marked"
+    print(f"{verb} {sum(counts.values())} docs of unwatched bodies as skipped")
 
 
 import re as _re
@@ -2320,9 +2349,14 @@ def main():
     parser.add_argument("--minutes", type=float, metavar="M",
                         help="Stop starting new sources after M minutes. Resumes next run.")
 
+    parser.add_argument("--skip-unwatched", action="store_true",
+                        help="Mark unextracted docs of skip_extract_bodies skipped (with --dry-run: count)")
+
     args = parser.parse_args()
 
-    if args.cost_report:
+    if args.skip_unwatched:
+        cmd_skip_unwatched(args)
+    elif args.cost_report:
         cmd_cost_report(args)
     elif args.tally or args.tally_all:
         cmd_tally(args)
