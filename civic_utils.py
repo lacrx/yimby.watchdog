@@ -3,6 +3,7 @@
 
 import base64
 import hashlib
+import html
 import io
 import json
 import os
@@ -15,7 +16,7 @@ import traceback
 import zipfile
 from datetime import datetime
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 import yaml
 
@@ -442,6 +443,19 @@ def nofile_marker(dest_path):
     return dest_path.with_name(dest_path.name + ".nofile")
 
 
+def _viewer_iframe_url(resp, url):
+    """The src of a Granicus DocumentViewerInternalFrame iframe in an HTML wrapper, or None."""
+    try:
+        text = resp.content.decode("utf-8", "replace")
+    except AttributeError:
+        return None
+    m = re.search(r'<iframe\b[^>]*\bNAME="DocumentViewerInternalFrame"[^>]*\bSRC="([^"]+)"',
+                  text, re.I)
+    if not m:
+        return None
+    return urljoin(url, html.unescape(m.group(1)))
+
+
 def download_pdf(url, dest_path, headers=None, verify=True):
     """Download a PDF. Skips if already exists and valid.
 
@@ -484,6 +498,18 @@ def download_pdf(url, dest_path, headers=None, verify=True):
         if _save_docx(resp.content, dest_path):
             print(f"  download: kept a .docx as text for {url}", flush=True)
             return True
+        inner = _viewer_iframe_url(resp, url)
+        if inner:
+            # Granicus MetaViewer serves a wrapper page; the file is at the iframe src.
+            # One hop only, so a wrapper pointing at itself cannot loop.
+            resp = http.get(inner, timeout=60, headers=hdrs, allow_redirects=True,
+                            verify=verify)
+            resp.raise_for_status()
+            if _save_pdf(resp.content, dest_path):
+                return True
+            if _save_docx(resp.content, dest_path):
+                print(f"  download: kept a .docx as text for {url}", flush=True)
+                return True
         if resp.status_code == 200 and not resp.content:
             # A listed file the source serves as an empty 200 has no file behind it:
             # 29 Oceanside records-site blobs from 2020-22 do (checked 2026-12-04;
