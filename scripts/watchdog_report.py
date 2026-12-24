@@ -99,6 +99,8 @@ def doctor(since):
         "run_warnings": (last.get("stats") or {}).get("run_warnings", []),
         "auth_status": (last.get("stats") or {}).get("auth_status"),
         "backlog_now": rem(last),
+        "backlog_yimby": (last.get("stats") or {}).get("remaining_yimby"),
+        "transcripts_left": (last.get("stats") or {}).get("remaining_transcripts"),
         "backlog_at_start": rem(base),
     }
 
