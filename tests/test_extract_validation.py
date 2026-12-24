@@ -155,6 +155,28 @@ class YimbyFirst(unittest.TestCase):
                 # The cached verdict is reused until the file changes size.
                 (docs / "parks.txt").write_text("Approve the ADU ordinance.")
                 self.assertTrue(es.is_yimby(docs / "parks.txt"))
+                # A second writer's entries survive this one's save.
+                cache.write_text(json.dumps({"y/other.txt": [5, True]}))
+                es.save_priority_cache()
+                self.assertIn("y/other.txt", json.loads(cache.read_text()))
+                # A cache that is valid JSON but not a dict is ignored, not a crash.
+                cache.write_text("[]")
+                es._priority_cache = None
+                self.assertTrue(es.is_yimby(docs / "parks.txt"))
+
+    def test_transcript_takes_its_meetings_body(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            mdir = root / "san_diego" / "meetings" / "sdpc-20261015"
+            mdir.mkdir(parents=True)
+            (mdir / "meeting.json").write_text(json.dumps({"body": "Planning Commission"}))
+            t = root / "transcripts" / "sdpc-20261015-transcript.txt"
+            t.parent.mkdir()
+            t.write_text("Call to order. Roll call.")
+            with mock.patch.object(es, "_MEETING_DIR_CACHE", {"sdpc-20261015": mdir}), \
+                    mock.patch.object(es, "_priority_cache", {}):
+                self.assertEqual(es._source_owner(t), ("san_diego", "Planning Commission"))
+                self.assertTrue(es.is_yimby(t))
 
 
 class OcrNoise(unittest.TestCase):

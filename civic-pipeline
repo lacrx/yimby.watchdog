@@ -723,7 +723,7 @@ log "Hot extraction done: $HOT_EXTRACTIONS new."
 # ═══════════════════════════════════════════
 # PHASE 3b: COLD EXTRACT — backlog, time-bounded, optional
 # ═══════════════════════════════════════════
-# Only runs if hot succeeded and time remains. Oldest-first.
+# Only runs if hot succeeded and time remains. YIMBY sources first, then smallest.
 # Failures are quiet — backlog can wait.
 
 if [ -n "$HOT_ONLY" ]; then

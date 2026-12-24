@@ -401,7 +401,7 @@ def probe_claude(timeout=60):
     particular documents are (keep going). Counting cannot tell those apart, and
     guessed "session-wide" on 2026-11-13..16, which aborted four cold runs at
     document 10 of 647 while `claude -p "test"` answered normally. The cold queue
-    is ordered oldest-first, so the same three Carlsbad 2021-03-09 agenda parts
+    was then ordered oldest-first, so the same three Carlsbad 2021-03-09 agenda parts
     sat at the head of it and the 609-document backlog never moved.
 
     ok=True means the CLI answered, so the block belongs to the documents.
@@ -1781,6 +1781,23 @@ _bodies = None
 _priority_cache = None
 
 
+def _source_owner(path):
+    """(agency slug, body name) for a source. A document's come from its agency dir and
+    doc index. A transcript sits in data/transcripts/, so its come from the meeting's
+    meeting.json: all 1,446 waiting on 2026-12-24 had one."""
+    if path.name.endswith("-transcript.txt"):
+        mdir = _meeting_dirs_by_id().get(path.name[:-len("-transcript.txt")])
+        if mdir is None:
+            return "", ""
+        try:
+            meta = json.loads((mdir / "meeting.json").read_text())
+        except (OSError, json.JSONDecodeError):
+            meta = {}
+        body = meta.get("body") if isinstance(meta, dict) else ""
+        return mdir.parent.parent.name, str(body or "")
+    return path.parent.parent.name, _doc_body(path)
+
+
 def _doc_body(path):
     """The doc index's body name for a document, or ""."""
     global _bodies
@@ -1794,28 +1811,33 @@ def _doc_body(path):
     return _bodies.get((path.parent.parent.name, name), "")
 
 
-def is_yimby(path, text=None):
+def _load_priority_cache():
+    cache = load_json(PRIORITY_CACHE)
+    return cache if isinstance(cache, dict) else {}
+
+
+def is_yimby(path):
     """True when a source is from a housing, land use or transit body, or its text
     has one housing or land use term. The text test is cached by path and size, so a
     run does not reread the 1.9 GB backlog."""
     global _priority_cache
-    if path.parent.parent.name in YIMBY_AGENCIES or YIMBY_BODY.search(_doc_body(path)):
+    slug, body = _source_owner(path)
+    if slug in YIMBY_AGENCIES or YIMBY_BODY.search(body):
         return True
     if _priority_cache is None:
-        _priority_cache = load_json(PRIORITY_CACHE)
+        _priority_cache = _load_priority_cache()
     key = f"{path.parent.parent.name}/{path.name}"
     try:
         size = path.stat().st_size
     except OSError:
         return False
     hit = _priority_cache.get(key)
-    if hit and hit[0] == size:
-        return hit[1]
-    if text is None:
-        try:
-            text = path.read_text(errors="replace")
-        except OSError:
-            return False
+    if isinstance(hit, list) and len(hit) == 2 and hit[0] == size:
+        return bool(hit[1])
+    try:
+        text = path.read_text(errors="replace")
+    except OSError:
+        return False
     flag = bool(YIMBY_TERMS.search(text))
     _priority_cache[key] = [size, flag]
     return flag
@@ -1825,8 +1847,11 @@ def save_priority_cache():
     if _priority_cache is None:
         return
     PRIORITY_CACHE.parent.mkdir(parents=True, exist_ok=True)
+    # Two burn-governor shards and the doctor each add verdicts; merge with what is on
+    # disk so the last writer does not drop the others' entries.
+    merged = {**_load_priority_cache(), **_priority_cache}
     tmp = PRIORITY_CACHE.with_suffix(f".{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(_priority_cache))
+    tmp.write_text(json.dumps(merged))
     tmp.replace(PRIORITY_CACHE)
 
 
@@ -1894,7 +1919,8 @@ def cmd_extract(args):
     # Hot runs go smallest first; the cold backlog goes YIMBY first, then smallest.
     order_key = _backlog_key if queue == "cold" else _source_size_key
     to_process.sort(key=order_key)
-    save_priority_cache()
+    if not args.dry_run:
+        save_priority_cache()
 
     if args.dry_run:
         already = len(all_sources) - len(to_process) - skipped_markers

@@ -258,8 +258,11 @@ def _count_transcripts_left():
     outside every agency's documents dir, so _count_remaining never saw them: 1,446
     were waiting on 2026-12-24."""
     tdir = STRUCTURED_DIR.parent / "transcripts"
+    if not tdir.exists():
+        return 0
     return sum(1 for f in tdir.glob("*-transcript.txt")
-               if not (STRUCTURED_DIR / f"{f.stem}.json").exists()) if tdir.exists() else 0
+               if not (STRUCTURED_DIR / f"{f.stem}.json").exists()
+               and not (_has_skip_marker and _has_skip_marker(f)))
 
 
 def _count_remaining():
@@ -687,7 +690,8 @@ def diagnose(dry_run=False):
     yimby_files = None
     if _is_yimby is not None:
         yimby_files = sum(1 for f in remaining if _is_yimby(f))
-        save_priority_cache()
+        if not dry_run:
+            save_priority_cache()
     transcripts_left = _count_transcripts_left()
 
     # 5. Check auth
@@ -724,7 +728,8 @@ def diagnose(dry_run=False):
     else:
         print(f"  Remaining files:     {len(remaining)}")
     if yimby_files is not None:
-        print(f"  YIMBY first:         {yimby_files} ({len(remaining) - yimby_files} deferred)")
+        print(f"  YIMBY first:         {yimby_files} of the {len(remaining)} relevant "
+              f"({len(remaining) - yimby_files} deferred)")
     print(f"  Transcripts left:    {transcripts_left}")
     print(f"  Auth status:         {auth_status}")
     print(f"  Failing extractions: {len(failing_files)}")
