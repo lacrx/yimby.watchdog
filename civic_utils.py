@@ -146,6 +146,23 @@ def load_agencies(enabled_only=True):
     return dict(_agencies_cache)
 
 
+def body_listed(body, entries):
+    """True when `body` is one of `entries` (lower case): equal to an entry, or the
+    entry followed by a space ("Youth Commission - March 1, 2023"). A leading
+    "Amended" is ignored."""
+    b = re.sub(r"^amended\s+", "", (body or "").strip().lower())
+    return bool(b) and any(b == s or b.startswith(s + " ") for s in entries)
+
+
+def unwatched(slug, body):
+    """True when `body` is listed under the agency's skip_extract_bodies. Such a body's
+    meetings are still listed each night, so the source stays fresh, but none of its
+    documents, attachments or captions are downloaded (Thomas, 2026-12-24)."""
+    cfg = load_agencies(enabled_only=False).get(slug) or {}
+    skip = {b.lower() for b in cfg.get("skip_extract_bodies") or []}
+    return bool(skip) and body_listed(body, skip)
+
+
 def agency_data_dir(slug):
     """Return data directory for an agency: data/{slug}/"""
     return DATA_DIR / slug

@@ -29,7 +29,7 @@ sys.path.insert(0, str(REPO_ROOT))
 
 from bs4 import BeautifulSoup
 
-from civic_utils import extract_text, save_json, load_json, agency_data_dir, load_agencies, cmd_list_meetings, rebuild_doc_index, log_discovery, meeting_needs_recheck, CURL_BIN
+from civic_utils import extract_text, save_json, load_json, agency_data_dir, load_agencies, cmd_list_meetings, rebuild_doc_index, log_discovery, meeting_needs_recheck, CURL_BIN, unwatched
 
 SLUG = "carlsbad"
 BASE_URL = "https://www.carlsbadca.gov"
@@ -291,6 +291,8 @@ def cmd_fetch(args):
                 new_count += 1
                 print(f"    NEW: {body} — {dt.strftime('%Y-%m-%d')}")
 
+            if unwatched(SLUG, body):
+                continue  # listed, never downloaded
             if mid in state["meetings"] and not args.deep:
                 if not meeting_needs_recheck(mid, docs_dir, dt.strftime("%m/%d/%Y")):
                     continue

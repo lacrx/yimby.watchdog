@@ -34,7 +34,7 @@ sys.path.insert(0, str(REPO_ROOT))
 from civic_utils import (all_docs_dirs, all_meetings_dirs, load_json, agency_data_dir,
                          agency_docs_dir, load_agencies, claude_p_command,
                          failure_entry, report_exception, report_failure,
-                         _agency_from_path, normalize_date, DATA_DIR)
+                         _agency_from_path, normalize_date, DATA_DIR, body_listed)
 from transforms.triage import predict_relevance, is_numeric_chunk, numeric_ratio
 from transforms.decision_gate import Gate
 from transforms.fact_check import check_record
@@ -1122,11 +1122,7 @@ def load_doc_index():
 _untracked = None
 
 
-def _skipped_by(body, skip):
-    """True when `body` is a listed body: equal to an entry, or the entry followed by a
-    space ("Youth Commission - March 1, 2023"). A leading "Amended" is ignored."""
-    b = re.sub(r"^amended\s+", "", body.strip().lower())
-    return any(b == s or b.startswith(s + " ") for s in skip)
+_skipped_by = body_listed
 
 
 def untracked_body(source_path):

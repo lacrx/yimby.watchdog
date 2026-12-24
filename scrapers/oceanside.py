@@ -36,7 +36,7 @@ from lib import http
 from bs4 import BeautifulSoup
 import civic_utils
 from civic_utils import (agency_data_dir, rebuild_doc_index, log_discovery,
-                         normalize_date)
+                         normalize_date, unwatched)
 
 RECHECK_DAYS = getattr(civic_utils, "RECHECK_DAYS", 90)
 
@@ -493,6 +493,9 @@ def cmd_fetch(args):
         if old_meta.get("superseded_by"):
             m["superseded_by"] = old_meta["superseded_by"]
         meta_file.write_text(json.dumps(m, indent=2))
+        if unwatched("oceanside", m.get("body")):
+            skipped += 1
+            continue  # listed, never downloaded
 
         already_fetched = mid in state.get("meetings", {})
         if already_fetched and not force:

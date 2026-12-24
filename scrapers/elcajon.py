@@ -26,7 +26,7 @@ from civic_utils import (
     extract_text, save_json, load_json,
     agency_data_dir, load_agencies, rebuild_doc_index,
     cmd_list_meetings, log_discovery, download_pdf,
-    meeting_needs_recheck,
+    meeting_needs_recheck, unwatched,
 )
 import civic_utils
 
@@ -248,6 +248,8 @@ def cmd_fetch(args):
                     meta.pop("cancelled", None)
                 save_json(meeting_file, meta)
 
+        if unwatched(SLUG, body):
+            continue  # listed, never downloaded
         if mid in state["meetings"]:
             if not meeting_needs_recheck(mid, docs_dir, dt.strftime("%m/%d/%Y"), max_age_days=RECHECK_DAYS):
                 continue

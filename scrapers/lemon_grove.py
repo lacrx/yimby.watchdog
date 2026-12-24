@@ -27,7 +27,7 @@ from civic_utils import (
     download_pdf, extract_text, save_json, load_json,
     safe_filename, agency_data_dir, rebuild_doc_index,
     cmd_list_meetings, log_discovery, BROWSER_UA,
-    meeting_needs_recheck,
+    meeting_needs_recheck, unwatched,
 )
 import civic_utils
 
@@ -229,6 +229,8 @@ def cmd_fetch(args):
                 meta["detail_url"] = detail_url
                 save_json(meeting_file, meta)
 
+        if unwatched(SLUG, title):
+            continue  # listed, never downloaded
         if mid in state["meetings"]:
             if not meeting_needs_recheck(mid, docs_dir, dt.strftime("%m/%d/%Y"), max_age_days=RECHECK_DAYS):
                 continue

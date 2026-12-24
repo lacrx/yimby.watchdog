@@ -33,7 +33,8 @@ sys.path.insert(0, str(REPO_ROOT))
 import civic_utils
 from civic_utils import (load_agencies, all_docs_dirs, agency_data_dir,
                          agency_docs_dir, agency_meetings_dir, normalize_date,
-                         escribe_blocked_until, claude_p_command, permit_jsonl_files)
+                         escribe_blocked_until, claude_p_command, permit_jsonl_files,
+                         unwatched)
 try:
     from civic_utils import RECHECK_DAYS
 except ImportError:  # civic_utils builder not landed yet
@@ -971,6 +972,8 @@ def diagnose(dry_run=False):
                 continue
             if bodies and not _body_matches(bodies, m.get("body")):
                 continue
+            if unwatched(slug, m.get("body")):
+                continue  # listed on purpose with no documents
             if skip_closed and _is_closed_session(m):
                 closed_skipped += 1
                 continue  # this site has never posted a closed-session document

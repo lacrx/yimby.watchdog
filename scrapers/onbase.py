@@ -50,7 +50,7 @@ from bs4 import BeautifulSoup
 
 from civic_utils import (
     agency_data_dir, download_pdf, extract_text, load_json, save_json,
-    safe_filename, USER_AGENT,
+    safe_filename, USER_AGENT, unwatched,
 )
 from lib import http
 
@@ -186,6 +186,9 @@ def fetch_meeting(site, row, slug, docs_dir, meetings_dir, state, deadline=float
         })
     entry = state.setdefault("meetings", {}).setdefault(mid, {})
     entry.update({"title": row["name"], "body": row["body"], "date": us_date})
+    if unwatched(slug, row["body"]):
+        entry["items_done"] = True  # listed, never downloaded
+        return 0
     added = 0
     for kind in row["docs"]:
         dest = docs_dir / f"{mid}-{kind}.pdf"
@@ -224,12 +227,15 @@ def fetch_items(site, row_id, row_date, docs_dir, entry, deadline=float("inf"), 
     return added
 
 
-def items_queue(state, prefixes, attachments_since):
-    """[(iso date, prefix, OnBase id)] of meetings whose attachments are not done, newest first."""
+def items_queue(state, prefixes, attachments_since, slug="san_diego"):
+    """[(iso date, prefix, OnBase id)] of meetings whose attachments are not done, newest
+    first. Meetings of unwatched bodies are left out."""
     out = []
     for mid, e in (state.get("meetings") or {}).items():
         prefix, _, num = mid.partition("-")
         if prefix not in prefixes or not num.isdigit() or not isinstance(e, dict) or e.get("items_done"):
+            continue
+        if unwatched(slug, e.get("body")):
             continue
         try:
             mo, d, y = str(e.get("date") or "").split("/")
@@ -297,7 +303,7 @@ def fetch(slug, cfg, state, deadline):
     # Attachments with the rest of the budget, newest meeting first on either site.
     sites = {SITES[n][0]: Site(n, session) for n in names}
     items_left = 0
-    for iso, prefix, num in items_queue(state, set(sites), attachments_since):
+    for iso, prefix, num in items_queue(state, set(sites), attachments_since, slug):
         if time.time() > deadline:
             items_left += 1
             continue
