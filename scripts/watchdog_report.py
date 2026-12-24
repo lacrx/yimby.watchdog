@@ -3,7 +3,8 @@
 
 Reads only what the pipeline already writes: data/pipeline-cron.log, the doctor's
 data/pipeline-doctor.jsonl, data/pipeline/errors.jsonl, discovery.jsonl,
-burn-governor.jsonl, escribe-sweep.log and the open civic-pipeline alert. Writes
+burn-governor.jsonl, escribe-sweep.log, the open civic-pipeline alert and the error
+factory's gordian and fix state (~/.local/state/factory). Writes
 nothing. The /watchdog prompt runs this so every status answer counts the same way.
 
     python3 scripts/watchdog_report.py            # last night (1 day)
@@ -22,6 +23,8 @@ import yaml
 ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "data"
 ALERT = Path.home() / ".claude" / "state" / "civic-pipeline-alert.md"
+FACTORY = Path.home() / ".local" / "state" / "factory"
+PROJECT = "yimby-watchdog"
 
 LINE = re.compile(r"^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\] \[(\w[\w-]*)\] (.*)$")
 START = re.compile(r"Starting civic pipeline \(mode=(\w+) run=(\S+)\)")
@@ -33,6 +36,13 @@ def ts(s):
     """Any timestamp the pipeline writes, as naive local time. Offsets are dropped:
     every writer runs on workhorse in Pacific time."""
     return datetime.fromisoformat(s.replace(" ", "T")[:19])
+
+
+def local(s):
+    """A factory timestamp as naive local time. Unlike the pipeline's logs, the factory
+    writes some in UTC with an offset, so convert those rather than drop the offset."""
+    d = datetime.fromisoformat(s)
+    return d.astimezone().replace(tzinfo=None) if d.tzinfo else d
 
 
 def jsonl(path):
@@ -153,6 +163,48 @@ def sweep(since):
     return dict(new)
 
 
+def gordian(since, state_dir=FACTORY):
+    """Gordian issues for this project with an event in the window: escalated (a failure
+    repeated across days), researched (report and verdict) or closed. Each carries
+    the factory's fix outcomes for its GitHub issue."""
+    state_dir = Path(state_dir)
+    try:
+        issues = json.loads((state_dir / "gordian-state.json").read_text()).get("issues", {})
+    except (OSError, ValueError):
+        return None
+    try:
+        fixes = json.loads((state_dir / "fix-state.json").read_text()).get("attempts", {})
+    except (OSError, ValueError):
+        fixes = {}
+    out = []
+    for key, rec in issues.items():
+        if not key.startswith(PROJECT + "/"):
+            continue
+        events = {}
+        for ev in ("escalated", "researched", "closed"):
+            try:
+                when = local(rec[ev]) if rec.get(ev) else None
+            except ValueError:
+                continue
+            if when and when >= since:
+                events[ev] = when.isoformat(timespec="minutes")
+        if not events:
+            continue
+        out.append({
+            "issue": key,
+            "github": rec.get("github"),
+            "title": rec.get("title"),
+            "status": rec.get("status"),
+            "verdict": rec.get("verdict"),
+            "report": rec.get("report"),
+            "incident": rec.get("incident"),
+            "failure_days": rec.get("days", []),
+            "events_in_window": events,
+            "fix_attempts": fixes.get(rec.get("github") or "", []),
+        })
+    return sorted(out, key=lambda g: min(g["events_in_window"].values()))
+
+
 def report(days, now=None):
     now = now or datetime.now()  # noqa: DTZ005 - naive Pacific, like every log it reads
     since = now - timedelta(days=days)
@@ -173,6 +225,7 @@ def report(days, now=None):
         "burn_governor": burn(since),
         "agencies_enabled": len(enabled),
         "alert_open": ALERT.read_text()[:2000] if ALERT.exists() else None,
+        "gordian": gordian(since),
     }
 
 
