@@ -524,6 +524,19 @@ def download_pdf(url, dest_path, headers=None, verify=True):
                 {"url": url, "at": datetime.now().astimezone().isoformat(timespec="seconds")}))
             print(f"  download: source has no file (empty 200) for {url}", flush=True)
             return False
+        ctype = resp.headers.get("Content-Type", "") or ""
+        if resp.status_code == 200 and not inner and (
+                ctype.lower().startswith("image/")
+                or resp.content[:3] == b"\xff\xd8\xff"
+                or resp.content[:4] == b"\x89PNG"
+                or resp.content[:4] == b"GIF8"
+                or resp.content[:4] in (b"II*\x00", b"MM\x00*")):
+            # A photo posted in a document category: no document behind it.
+            nofile_marker(dest_path).write_text(json.dumps(
+                {"url": url, "reason": ctype or "image",
+                 "at": datetime.now().astimezone().isoformat(timespec="seconds")}))
+            print(f"  download: source file is an image, not a document for {url}", flush=True)
+            return False
         print(f"  download: non-PDF response ({resp.status_code}, "
               f"{resp.headers.get('Content-Type', '?')}) for {fetched}", flush=True)
         agency = _agency_from_path(dest_path)
