@@ -129,6 +129,34 @@ class UntrackedBody(unittest.TestCase):
                 self.assertFalse(es.has_skip_marker(docs / "a-agenda.txt"))
 
 
+class YimbyFirst(unittest.TestCase):
+    def test_backlog_runs_yimby_first_then_smallest(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            docs = root / "x" / "documents"
+            docs.mkdir(parents=True)
+            (root / "x" / "doc-index.json").write_text(json.dumps({"documents": {
+                "pc.txt": {"body": "Planning Commission"}}}))
+            files = {"parks.txt": "Parks and Recreation trail update. " * 2,
+                     "packet.txt": "Item 4: rezone 12 parcels. " * 40,
+                     "pc.txt": "Call to order. " * 80}
+            for n, t in files.items():
+                (docs / n).write_text(t)
+            cache = root / "priority-cache.json"
+            with mock.patch.object(es, "load_agencies", return_value={"x": {}}), \
+                    mock.patch.object(es, "agency_data_dir", lambda s: root / s), \
+                    mock.patch.object(es, "PRIORITY_CACHE", cache), \
+                    mock.patch.object(es, "_bodies", None), \
+                    mock.patch.object(es, "_priority_cache", None):
+                items = sorted((("doc", docs / n) for n in files), key=es._backlog_key)
+                self.assertEqual([p.name for _, p in items], ["packet.txt", "pc.txt", "parks.txt"])
+                es.save_priority_cache()
+                self.assertEqual(json.loads(cache.read_text())["x/parks.txt"][1], False)
+                # The cached verdict is reused until the file changes size.
+                (docs / "parks.txt").write_text("Approve the ADU ordinance.")
+                self.assertTrue(es.is_yimby(docs / "parks.txt"))
+
+
 class OcrNoise(unittest.TestCase):
     def test_noise_is_garbled_and_real_text_is_not(self):
         self.assertEqual(es.is_skippable(NOISE * 3), "garbled_pdf")

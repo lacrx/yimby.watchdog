@@ -438,9 +438,6 @@ agencies:
     # Planning Commission, Hearing Officer and Historical Resources Board videos
     # from the city's YouTube hearings channel: scrapers/sd_hearings.py.
     youtube_hearings: true
-    # Newest first in the cold extraction queue: its history is ~10x any other
-    # agency's, so oldest first would sit on 2020 for months.
-    cold_order: newest
     # OnBase item attachments (<mid>-p<publishId>-*) wait for the cold run; the
     # hot run takes the agenda, minutes, summary and transcript.
     cold_only: '^ob(cc|cm)-\d+-p\d+-'
@@ -527,7 +524,6 @@ agencies:
     recent_days: 90
     # Fetch time budget; the phase is killed at 1800 s. The backfill resumes nightly.
     max_seconds: 1500
-    cold_order: newest
     # Most groups meet monthly; several pause in summer or December.
     doc_stale_days: 45
     bodies: []

@@ -112,30 +112,6 @@ class PermitsTest(unittest.TestCase):
                          ("BLD MULTI FAMILY", "Building Permit", 12, "2026-03-02"))
 
 
-class ColdOrderTest(unittest.TestCase):
-    def test_round_robin_and_order(self):
-        import extract_structured as ex
-        p = lambda slug, name: ("doc", Path(f"/d/{slug}/documents/{name}"))
-        src = [p("oceanside", "b.txt"), p("oceanside", "a.txt"),
-               p("san_diego", "obcc-999-agenda.txt"), p("san_diego", "obcc-7000-agenda.txt"),
-               p("san_diego", "x.txt")]
-        idx = {"a.txt": "2020-01-01", "b.txt": "2021-01-01",
-               "obcc-999-agenda.txt": "2018-01-01", "obcc-7000-agenda.txt": "2026-01-01"}
-        got = ex.interleave_cold(src, {"san_diego": {"cold_order": "newest"}}, idx)
-        self.assertEqual([f.name for _, f in got],
-                         ["a.txt", "obcc-7000-agenda.txt", "b.txt", "obcc-999-agenda.txt", "x.txt"])
-
-    def test_transcripts_take_turns(self):
-        import extract_structured as ex
-        doc = ("doc", Path("/d/oceanside/documents/a.txt"))
-        t = [("san_diego", Path(f"/t/clip-{i}-transcript.txt")) for i in (3, 2, 1)]
-        got = ex.interleave_cold([doc], {}, {"a.txt": "2020-01-01"}, t)
-        self.assertEqual([f.name for _, f in got],
-                         ["clip-3-transcript.txt", "a.txt", "clip-2-transcript.txt",
-                          "clip-1-transcript.txt"])
-        self.assertEqual(got[0][0], "transcript")
-
-
 class MergeTest(unittest.TestCase):
     def test_same_meeting_joins_clip(self):
         import meeting_merge as mm

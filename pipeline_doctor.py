@@ -48,6 +48,10 @@ try:
 except ImportError:
     _has_skip_marker = None
 try:
+    from transforms.extract_structured import is_yimby as _is_yimby, save_priority_cache
+except ImportError:
+    _is_yimby = None
+try:
     from transforms.decision_gate import Gate as _Gate
 except ImportError:
     _Gate = None
@@ -247,6 +251,15 @@ def _load_doc_dates(slug):
         return {}
     return {k: (v or {}).get("meeting_date", "") for k, v in data.get("documents", {}).items()}
 
+
+
+def _count_transcripts_left():
+    """Unextracted meeting transcripts. They are extracted like documents but live
+    outside every agency's documents dir, so _count_remaining never saw them: 1,446
+    were waiting on 2026-12-24."""
+    tdir = STRUCTURED_DIR.parent / "transcripts"
+    return sum(1 for f in tdir.glob("*-transcript.txt")
+               if not (STRUCTURED_DIR / f"{f.stem}.json").exists()) if tdir.exists() else 0
 
 
 def _count_remaining():
@@ -671,6 +684,11 @@ def diagnose(dry_run=False):
 
     # 4. Count remaining
     remaining, triage_skipped = _count_remaining()
+    yimby_files = None
+    if _is_yimby is not None:
+        yimby_files = sum(1 for f in remaining if _is_yimby(f))
+        save_priority_cache()
+    transcripts_left = _count_transcripts_left()
 
     # 5. Check auth
     auth_status = check_auth_health()
@@ -689,6 +707,8 @@ def diagnose(dry_run=False):
 
     diagnosis["stats"] = {
         "remaining_files": len(remaining),
+        "remaining_yimby": yimby_files,
+        "remaining_transcripts": transcripts_left,
         "triage_skipped": triage_skipped,
         "auth_status": auth_status,
         "zero_extraction_runs_recent": pipe_errors["zero_extraction_runs"],
@@ -703,6 +723,9 @@ def diagnose(dry_run=False):
               f"({len(remaining) + triage_skipped} unextracted, {triage_skipped} triage-skip)")
     else:
         print(f"  Remaining files:     {len(remaining)}")
+    if yimby_files is not None:
+        print(f"  YIMBY first:         {yimby_files} ({len(remaining) - yimby_files} deferred)")
+    print(f"  Transcripts left:    {transcripts_left}")
     print(f"  Auth status:         {auth_status}")
     print(f"  Failing extractions: {len(failing_files)}")
     print(f"  Last productive run: {pipe_errors['last_productive_run'] or 'unknown'}")

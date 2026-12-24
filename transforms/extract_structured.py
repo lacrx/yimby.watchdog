@@ -1217,51 +1217,11 @@ def collect_all_sources(queue=None, hot_days=14, include_tally=False, skip_forwa
                 transcripts.append((meeting_date, f, slug or ""))
     transcripts.sort(key=lambda t: (t[0], t[1].name), reverse=True)  # newest first
 
-    # Cold queue: the agencies taken in turn, so no one backlog holds the night.
-    if queue == "cold":
-        return interleave_cold(sources, agencies, doc_index,
-                               [(slug, f) for _, f, slug in transcripts])
     # Transcripts go ahead of documents, newest first: a meeting's spoken record is
     # what the agenda PDFs lack, and a recent one matters more than an old one.
     sources[:0] = [("transcript", f) for _, f, _ in transcripts]
 
     return sources
-
-
-def interleave_cold(sources, agencies, doc_index, transcripts=()):
-    """Cold sources in round robin across agencies, one each in turn.
-
-    An agency's run is its transcripts (`transcripts`: (slug, path), newest first)
-    then its documents. Transcripts lead within the agency, as in the hot queue,
-    but no longer ahead of every agency: San Diego's 620 caption transcripts took
-    the whole cold window on 2026-12-21 and no other agency got a turn.
-
-    Documents are ordered by meeting date from the doc index (undated last),
-    oldest first unless the agency's config sets cold_order: newest. Filenames are no proxy
-    for date: meeting ids are numeric ("obcc-999" sorts after "obcc-7000"). San
-    Diego's history is ~70k documents back to 2009, ten times any other agency's;
-    oldest first in one queue it would be the only agency cold extraction reached
-    for years, and the night would go to 2009 before last year.
-    """
-    by_agency, spoken = {}, {}
-    for item in sources:
-        slug = item[1].parent.parent.name
-        by_agency.setdefault(slug, []).append(item)
-    for slug, f in transcripts:
-        spoken.setdefault(slug, []).append(("transcript", f))
-    runs = []
-    for slug in list(spoken) + [s for s in by_agency if s not in spoken]:
-        items = by_agency.get(slug, [])
-        newest = (agencies.get(slug) or {}).get("cold_order") == "newest"
-        dated = [it for it in items if doc_index.get(it[1].name)]
-        undated = sorted((it for it in items if not doc_index.get(it[1].name)),
-                         key=lambda it: it[1].name)
-        dated.sort(key=lambda it: (doc_index[it[1].name], it[1].name), reverse=newest)
-        runs.append(spoken.get(slug, []) + dated + undated)
-    out = []
-    for i in range(max((len(r) for r in runs), default=0)):
-        out.extend(r[i] for r in runs if i < len(r))
-    return out
 
 
 def transcript_meeting(transcript_path):
@@ -1799,6 +1759,82 @@ def _source_size_key(item):
         return float("inf")
 
 
+# YIMBY-first backlog order. Replayed over the 13,235 docs extracted by 2026-12-24,
+# "not YIMBY last, then smallest" reached 95% of their 23,316 housing items after 75%
+# of the text; the old agency round robin needed 96%. Not-YIMBY docs were 38% of the
+# docs, 12% of the text and 4% had a housing item. They wait; nothing is dropped.
+YIMBY_AGENCIES = {"sd_cpg", "sandag", "nctd", "coastal"}
+YIMBY_BODY = re.compile(
+    r"planning|land use|housing|design review|zoning|hearing officer|historic|"
+    r"view assessment|mobility|traffic|transportation|downtown advisory|"
+    r"manufactured home|growth management|citizens' participation", re.I)
+YIMBY_TERMS = re.compile(
+    r"\b(?:dwelling units?|housing units?|residential units?|density bonus|rezon\w*|"
+    r"general plan amendment|housing element|accessory dwelling|ADUs?|"
+    r"tentative (?:tract |parcel )?map|multi-?family|affordable|inclusionary|"
+    r"specific plan|coastal development permit|zone change|site development permit|"
+    r"conditional use permit|mixed[- ]use|community plan|land development code|"
+    r"bike lanes?|bikeway|transit[- ]oriented|surplus land|surplus property|CDBG|"
+    r"HOME program|CAPER|revenue bonds|housing)\b", re.I)
+PRIORITY_CACHE = DATA_DIR / "pipeline" / "priority-cache.json"
+_bodies = None
+_priority_cache = None
+
+
+def _doc_body(path):
+    """The doc index's body name for a document, or ""."""
+    global _bodies
+    if _bodies is None:
+        _bodies = {}
+        for slug in load_agencies(enabled_only=True):
+            docs = load_json(agency_data_dir(slug) / "doc-index.json").get("documents") or {}
+            for fname, info in docs.items():
+                _bodies[(slug, fname)] = (info or {}).get("body") or ""
+    name = re.sub(r"-part\d+\.txt$", ".txt", path.name)
+    return _bodies.get((path.parent.parent.name, name), "")
+
+
+def is_yimby(path, text=None):
+    """True when a source is from a housing, land use or transit body, or its text
+    has one housing or land use term. The text test is cached by path and size, so a
+    run does not reread the 1.9 GB backlog."""
+    global _priority_cache
+    if path.parent.parent.name in YIMBY_AGENCIES or YIMBY_BODY.search(_doc_body(path)):
+        return True
+    if _priority_cache is None:
+        _priority_cache = load_json(PRIORITY_CACHE)
+    key = f"{path.parent.parent.name}/{path.name}"
+    try:
+        size = path.stat().st_size
+    except OSError:
+        return False
+    hit = _priority_cache.get(key)
+    if hit and hit[0] == size:
+        return hit[1]
+    if text is None:
+        try:
+            text = path.read_text(errors="replace")
+        except OSError:
+            return False
+    flag = bool(YIMBY_TERMS.search(text))
+    _priority_cache[key] = [size, flag]
+    return flag
+
+
+def save_priority_cache():
+    if _priority_cache is None:
+        return
+    PRIORITY_CACHE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = PRIORITY_CACHE.with_suffix(f".{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(_priority_cache))
+    tmp.replace(PRIORITY_CACHE)
+
+
+def _backlog_key(item):
+    """Cold sort key: YIMBY sources first, then smallest."""
+    return (not is_yimby(item[1]), _source_size_key(item))
+
+
 def cmd_extract(args):
     """Extract structured records from all raw sources (documents + transcripts)."""
     STRUCTURED_DIR.mkdir(parents=True, exist_ok=True)
@@ -1855,10 +1891,10 @@ def cmd_extract(args):
     if skipped_markers:
         print(f"  {skipped_markers} sources permanently skipped (.skip marker)")
 
-    # Size ordering (small first) is for hot/default runs only; cold keeps the
-    # oldest-first order produced by collect_all_sources.
-    if queue != "cold":
-        to_process.sort(key=_source_size_key)
+    # Hot runs go smallest first; the cold backlog goes YIMBY first, then smallest.
+    order_key = _backlog_key if queue == "cold" else _source_size_key
+    to_process.sort(key=order_key)
+    save_priority_cache()
 
     if args.dry_run:
         already = len(all_sources) - len(to_process) - skipped_markers
@@ -2002,8 +2038,7 @@ def cmd_extract(args):
                                 if not part_out.exists():
                                     to_process.append((source_type, part_path, part_out))
                         if parts_written:
-                            if queue != "cold":
-                                to_process[i+1:] = sorted(to_process[i+1:], key=_source_size_key)
+                            to_process[i+1:] = sorted(to_process[i+1:], key=order_key)
                     i += 1
                     continue
                 elif skip_reason:
