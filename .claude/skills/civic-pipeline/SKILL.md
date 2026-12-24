@@ -60,7 +60,7 @@ Automated ingestion of Oceanside, NCTD, SANDAG, SD County BOS, and CA Coastal Co
 ```
 Per-document .txt (PDFs + transcripts)
         │
-        ▼  transforms/extract_structured.py (claude -p, newest first, resumable)
+        ▼  transforms/extract_structured.py (claude -p, backlog YIMBY first, resumable)
 Per-document .json
         │
         ├──► all-records.jsonl (flat concat)
@@ -141,7 +141,7 @@ civic-pipeline (bash wrapper, cron entry point)
 ├── transforms/
 │   ├── meeting_merge.py → meetings-combined.jsonl
 │   ├── monthly_rollup.py → monthly-digests.jsonl (meetings + permits + intel)
-│   ├── extract_structured.py → data/structured/*.json (newest first, stops at cutoff)
+│   ├── extract_structured.py → data/structured/*.json (backlog YIMBY first, stops at cutoff)
 │   ├── transcribe.py | transcribe_local.py → data/transcripts/
 │   └── S3 sync → s3://yimby-watchdog-data/
 └── pipeline_doctor.py → data/pipeline-doctor.jsonl (post-run diagnostics)
