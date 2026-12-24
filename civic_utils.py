@@ -459,8 +459,10 @@ def _viewer_iframe_url(resp, url):
     return inner
 
 
-def download_pdf(url, dest_path, headers=None, verify=True):
+def download_pdf(url, dest_path, headers=None, verify=True, dead_link_ok=False):
     """Download a PDF. Skips if already exists and valid.
+
+    With dead_link_ok, a 404/410 is marked (nofile_marker) and not logged as a failure.
 
     For .pdf destinations an existing file must start with %PDF; otherwise
     (e.g. a saved challenge page) it is deleted and re-fetched.
@@ -541,6 +543,12 @@ def download_pdf(url, dest_path, headers=None, verify=True):
             until = _escribe_mark_blocked()
             print(f"  eScribe Cloudflare challenge (403); browser bypass failed; "
                   f"pausing until {datetime.fromtimestamp(until):%H:%M}", flush=True)
+        elif dead_link_ok and status in (404, 410):
+            # The source lists a file it has deleted; retrying or paging cannot fix it.
+            nofile_marker(dest_path).write_text(json.dumps(
+                {"url": url, "status": status,
+                 "at": datetime.now().astimezone().isoformat(timespec="seconds")}))
+            print(f"  download: source lists a missing file ({status}) for {url}", flush=True)
         else:
             # Not the eScribe 403 path, which has its own cooldown and sweep.
             # Capturing those too would fill the fixture directory with a
