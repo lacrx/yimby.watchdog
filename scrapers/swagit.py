@@ -31,7 +31,7 @@ from civic_utils import (
     download_pdf, extract_text, save_json, load_json,
     load_agencies, agency_data_dir, make_meeting_id,
     cmd_list_meetings, rebuild_doc_index, log_discovery,
-    meeting_needs_recheck, log_failure,
+    meeting_needs_recheck, log_failure, unwatched,
 )
 
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
@@ -425,6 +425,8 @@ def cmd_fetch(args):
             elif existing.get("same_day_meetings") != meta.get("same_day_meetings"):
                 save_json(meeting_file, {**existing, **meta})
 
+            if unwatched(slug, effective_body):
+                continue  # listed, never downloaded
             if mid in state["meetings"] and not getattr(args, "force", False):
                 if not meeting_needs_recheck(mid, docs_dir, dt.strftime("%m/%d/%Y")):
                     continue

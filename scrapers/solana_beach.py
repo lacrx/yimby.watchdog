@@ -36,6 +36,7 @@ from civic_utils import (
     download_pdf, extract_text, save_json, load_json,
     load_agencies, agency_data_dir, USER_AGENT,
     parse_escribe_date, cmd_list_meetings, rebuild_doc_index, log_discovery,
+    unwatched,
 )
 
 SLUG = "solana_beach"
@@ -332,6 +333,8 @@ def cmd_fetch(args):
                 "title": meta["title"],
             })
 
+            if unwatched(SLUG, meta["body"]):
+                continue  # listed, never downloaded
             has_docs = any(f.name.startswith(mid) for f in docs_dir.glob(f"{mid}-*.txt"))
             if state["meetings"][mid].get("fetched") and has_docs and not args.deep:
                 continue
@@ -393,6 +396,8 @@ def cmd_fetch(args):
             new_count += 1
             print(f"    NEW: {meeting['body']} — {meeting['date'].strftime('%Y-%m-%d')}")
 
+        if unwatched(SLUG, meeting["body"]):
+            continue  # listed, never downloaded
         has_docs = any(f.name.startswith(mid) for f in docs_dir.glob(f"{mid}-*.txt"))
         if mid in state["meetings"] and has_docs and not args.deep:
             continue

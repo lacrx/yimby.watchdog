@@ -47,7 +47,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
-from civic_utils import DATA_DIR, agency_meetings_dir, load_agencies  # noqa: E402
+from civic_utils import DATA_DIR, agency_meetings_dir, load_agencies, unwatched  # noqa: E402
 from lib import http  # noqa: E402
 
 TRANSCRIPTS_DIR = DATA_DIR / "transcripts"
@@ -361,6 +361,8 @@ def candidates(agency_filter=None):
             except (OSError, json.JSONDecodeError):
                 continue
             m.setdefault("id", mf.parent.name)
+            if unwatched(slug, m.get("body")):
+                continue
             src = caption_source(m, cfg, batch_urls)
             if src:
                 found.append((slug, mf.parent.name, _meeting_date(m), *src))

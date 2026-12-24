@@ -34,7 +34,7 @@ from civic_utils import (
     download_pdf, extract_text, save_json, load_json,
     load_agencies, agency_data_dir, USER_AGENT,
     safe_filename, cmd_list_meetings, rebuild_doc_index, log_discovery,
-    meeting_needs_recheck,
+    meeting_needs_recheck, unwatched,
 )
 from urllib.parse import quote
 import civic_utils
@@ -695,6 +695,8 @@ def cmd_fetch(args):
             if _heal_row(meta, item):
                 save_json(meeting_file, meta)
 
+        if unwatched(slug, item.get("body") or (load_json(meeting_file) or {}).get("body")):
+            continue  # listed, never downloaded
         if mid in state["meetings"] and not args.deep and not item.get("forced"):
             meeting_date = state["meetings"][mid].get("date", "") or (item["date"].strftime("%m/%d/%Y") if item["date"] else "")
             if not meeting_needs_recheck(mid, docs_dir, meeting_date, max_age_days=RECHECK_DAYS):

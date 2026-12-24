@@ -33,7 +33,7 @@ from civic_utils import (
     download_pdf, extract_text, save_json, load_json,
     load_agencies, agency_data_dir, USER_AGENT,
     safe_filename, cmd_list_meetings, rebuild_doc_index, log_discovery,
-    meeting_needs_recheck,
+    meeting_needs_recheck, unwatched,
 )
 import civic_utils
 
@@ -341,8 +341,8 @@ def cmd_fetch(args):
         st["body"] = meeting["body"]
         st["date"] = meeting["date"]
 
-        if meeting["cancelled"]:
-            continue
+        if meeting["cancelled"] or unwatched(slug, meeting["body"]):
+            continue  # an unwatched body is listed, never downloaded
 
         if st.get("fetched") and not args.deep and not is_new:
             if not meeting_needs_recheck(mid, docs_dir, meeting["date"], max_age_days=RECHECK_DAYS):
