@@ -1,3 +1,4 @@
+import json
 import sys
 import tempfile
 import unittest
@@ -45,6 +46,35 @@ class Runs(unittest.TestCase):
 
     def test_offset_timestamps_compare_with_naive(self):
         self.assertEqual(wr.ts("2026-12-23T05:50:01-08:00"), datetime(2026, 12, 23, 5, 50, 1))  # noqa: DTZ001
+
+
+class Gordian(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        d = Path(self.dir.name)
+        (d / "gordian-state.json").write_text(json.dumps({"issues": {
+            "yimby-watchdog/72": {"github": "lacrx/yimby.watchdog#120", "status": "researched",
+                                   "verdict": "fixable", "escalated": "2026-12-24T01:15:42",
+                                   "researched": "2026-12-24T09:42:05+00:00"},
+            "yimby-watchdog/33": {"github": "lacrx/yimby.watchdog#42", "status": "closed",
+                                   "escalated": "2026-12-08T01:01:19", "closed": "2026-12-14"},
+            "urbanist-bot/9": {"escalated": "2026-12-24T01:00:00"},
+        }}))
+        (d / "fix-state.json").write_text(json.dumps({"attempts": {"lacrx/yimby.watchdog#120": ["no-pr"]}}))
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def test_window_project_and_fix_outcome(self):
+        g = wr.gordian(datetime(2026, 12, 23, 12, 0), self.dir.name)  # noqa: DTZ001
+        self.assertEqual([x["issue"] for x in g], ["yimby-watchdog/72"])
+        self.assertEqual(g[0]["fix_attempts"], ["no-pr"])
+        self.assertEqual(set(g[0]["events_in_window"]), {"escalated", "researched"})
+        week = wr.gordian(datetime(2026, 12, 13, 0, 0), self.dir.name)  # noqa: DTZ001
+        self.assertEqual([x["issue"] for x in week], ["yimby-watchdog/33", "yimby-watchdog/72"])
+
+    def test_missing_state_is_none(self):
+        self.assertIsNone(wr.gordian(datetime(2026, 12, 23), self.dir.name + "/nope"))  # noqa: DTZ001
 
 
 if __name__ == "__main__":
