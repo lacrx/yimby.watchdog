@@ -241,7 +241,8 @@ def cancellation_types(session, escribe_base, body_name, cache={}):
                                    if o.get_text(strip=True)]
         except Exception as e:
             print(f"  WARNING: could not read meeting-type list ({e}); "
-                  f"cancellation notices filed under their own type will be missed")
+                  f"cancellation notices and special meetings filed under their own "
+                  f"type will be missed")
             cache[escribe_base] = []
     want = body_name.strip().lower()
     return [t for t in cache[escribe_base]
@@ -253,16 +254,24 @@ def special_types(session, escribe_base, body_name):
 
     A council can replace a regular meeting with a "City Council Special
     Meeting" (Imperial Beach, 2026-12-16, oath of office), filed under its own
-    type that the regular filter never returns. Types sharing the body's stem
-    (text before "Regular Meeting") and containing "Special" are returned.
+    type that the regular filter never returns. A type is returned when it says
+    "Special" and holds the body's words, minus regular/special/meeting, in order:
+    "Regular City Council Meeting" matches "Special Meeting of the City Council"
+    and "City Council Special Meeting - Closed Session", never the Planning
+    Commission's.
     """
     cancellation_types(session, escribe_base, body_name)  # fills the type cache
     cache = cancellation_types.__defaults__[0]
-    stem = re.split(r"regular\s+meeting", body_name, flags=re.I)[0].strip().lower()
+    def _stem(name):
+        words = re.findall(r"[a-z0-9]+", name.lower())
+        return [w for w in words if w not in ("regular", "special", "meeting")]
+
+    stem = " ".join(_stem(body_name))
     if not stem:
         return []
     return [t for t in cache.get(escribe_base, [])
-            if "special" in t.lower() and stem in t.lower() and not CANCEL_RE.search(t)
+            if "special" in t.lower() and f" {stem} " in f" {' '.join(_stem(t))} "
+            and not CANCEL_RE.search(t)
             and t.strip() != body_name.strip()]
 
 
