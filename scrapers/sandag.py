@@ -248,6 +248,24 @@ def cancellation_types(session, escribe_base, body_name, cache={}):
             if CANCEL_RE.search(t) and want in t.lower() and t.strip() != body_name.strip()]
 
 
+def special_types(session, escribe_base, body_name):
+    """eScribe listing filters for special meetings of the same body.
+
+    A council can replace a regular meeting with a "City Council Special
+    Meeting" (Imperial Beach, 2026-12-16, oath of office), filed under its own
+    type that the regular filter never returns. Types sharing the body's stem
+    (text before "Regular Meeting") and containing "Special" are returned.
+    """
+    cancellation_types(session, escribe_base, body_name)  # fills the type cache
+    cache = cancellation_types.__defaults__[0]
+    stem = re.split(r"regular\s+meeting", body_name, flags=re.I)[0].strip().lower()
+    if not stem:
+        return []
+    return [t for t in cache.get(escribe_base, [])
+            if "special" in t.lower() and stem in t.lower() and not CANCEL_RE.search(t)
+            and t.strip() != body_name.strip()]
+
+
 def fetch_meeting_items(session, escribe_base, escribe_id):
     """Fetch meeting page and extract agenda item attachments for --deep mode."""
     url = f"{escribe_base}/Meeting.aspx?Id={escribe_id}&Agenda=PostAgenda&lang=English"
@@ -333,6 +351,18 @@ def cmd_fetch(args):
             if cancelled:
                 print(f"    {len(cancelled)} cancelled ({cancel_type})")
             all_meetings.extend((body_name, m) for m in cancelled)
+
+        for special_type in special_types(session, escribe_base, body_name):
+            try:
+                specials = fetch_past_meetings(session, escribe_base, slug, agency_name,
+                                               body_name, min_year, meeting_type=special_type)
+            except requests.RequestException as e:
+                print(f"ERROR: {agency_name}: special-meeting listing failed for "
+                      f"{special_type}: {type(e).__name__}: {str(e)[:200]}")
+                sys.exit(1)
+            if specials:
+                print(f"    {len(specials)} special ({special_type})")
+            all_meetings.extend((body_name, m) for m in specials)
 
     # One row per meeting id: a real meeting always beats a cancellation notice
     # for the same body and date, whichever listing produced it first.
