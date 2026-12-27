@@ -17,6 +17,9 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
+import requests
+from requests.adapters import HTTPAdapter
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 from lib import http
@@ -33,6 +36,8 @@ import civic_utils
 RECHECK_DAYS = getattr(civic_utils, "RECHECK_DAYS", 90)
 
 PORTAL_BASE = "https://portal.laserfiche.com/Portal"
+RATE_LIMIT_RETRIES = 3
+FULL_WALK_DAYS = 7
 
 YEAR_RE = re.compile(r'(\d{4})')
 CANCEL_RE = re.compile(r"cancel", re.IGNORECASE)
@@ -43,6 +48,12 @@ class LaserficheClient:
     def __init__(self, repo, browse_id=None):
         self.repo = repo
         self.session = http.session()
+        # 429 is handled in _post, with the wait the portal asks for; fast retries only burn the window.
+        policy = http.retry_policy()
+        policy.status_forcelist = frozenset(s for s in policy.status_forcelist if s != 429)
+        adapter = HTTPAdapter(max_retries=policy)
+        self.session.mount("https://", adapter)
+        self.session.mount("http://", adapter)
         self.session.headers["User-Agent"] = USER_AGENT
         self.api_headers = {
             "Content-Type": "application/json; charset=utf-8",
@@ -55,12 +66,21 @@ class LaserficheClient:
         self.api_headers["Referer"] = url
 
     def _post(self, endpoint, payload):
-        r = self.session.post(
-            f"{PORTAL_BASE}/{endpoint}",
-            json=payload,
-            headers=self.api_headers,
-            timeout=15,
-        )
+        """POST to the portal. A 429 waits Retry-After (or 60/120/240 s) and retries."""
+        for attempt in range(RATE_LIMIT_RETRIES + 1):
+            r = self.session.post(
+                f"{PORTAL_BASE}/{endpoint}",
+                json=payload,
+                headers=self.api_headers,
+                timeout=15,
+            )
+            if r.status_code != 429 or attempt == RATE_LIMIT_RETRIES:
+                break
+            try:
+                wait = float(r.headers.get("Retry-After"))
+            except (TypeError, ValueError):
+                wait = 60 * 2 ** attempt
+            time.sleep(min(wait, 300))
         r.raise_for_status()
         return r.json().get("data", {})
 
@@ -240,11 +260,35 @@ def cmd_fetch(args):
 
     new_meetings = 0
     doc_count = 0
+    failed_bodies = []
+
+    # A full walk of every year folder is hundreds of portal requests; the portal rate-limits
+    # that. Walk only the recheck window unless the last full walk is a week old.
+    walk_min_year = min_year
+    full_walk = True
+    last_walk = state.get("last_full_walk")
+    if state.get("last_fetch") and last_walk and not getattr(args, "deep", False):
+        try:
+            if now - datetime.fromisoformat(last_walk) < timedelta(days=FULL_WALK_DAYS):
+                walk_min_year = max(min_year, (now - timedelta(days=RECHECK_DAYS)).year)
+                full_walk = False
+        except ValueError:
+            pass
 
     for body, folder_id in body_folders.items():
         print(f"\n  {body} (folder {folder_id})...")
 
-        raw_docs = collect_docs(client, folder_id, min_year, max_year)
+        try:
+            raw_docs = collect_docs(client, folder_id, walk_min_year, max_year)
+        except requests.RequestException as e:
+            resp = getattr(e, "response", None)
+            civic_utils.log_failure(
+                slug, "laserfiche listing", platform="laserfiche",
+                status=getattr(resp, "status_code", type(e).__name__),
+                url=f"{PORTAL_BASE}/Browse.aspx?repo={repo}&id={folder_id}",
+                msg=f"{body}: {e}; Retry-After={getattr(resp, 'headers', {}).get('Retry-After')}")
+            failed_bodies.append(body)
+            continue
         print(f"    {len(raw_docs)} documents found")
 
         meetings = {}
@@ -330,10 +374,15 @@ def cmd_fetch(args):
             }
 
     state["last_fetch"] = datetime.now().isoformat()
+    if full_walk and not failed_bodies:
+        state["last_full_walk"] = state["last_fetch"]
     rebuild_doc_index(slug, state, docs_dir)
     save_json(state_file, state)
     log_discovery(slug, meetings_new=new_meetings, docs_new=doc_count)
     print(f"\nDone. {new_meetings} new meetings, {doc_count} documents extracted.")
+    if failed_bodies:
+        print(f"Listing failed for: {', '.join(failed_bodies)}")
+        sys.exit(1)
 
 
 def cmd_list(args):
