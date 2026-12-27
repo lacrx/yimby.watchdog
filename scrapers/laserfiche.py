@@ -11,6 +11,7 @@ Usage:
 """
 
 import argparse
+import math
 import re
 import sys
 import time
@@ -67,18 +68,26 @@ class LaserficheClient:
 
     def _post(self, endpoint, payload):
         """POST to the portal. A 429 waits Retry-After (or 60/120/240 s) and retries."""
-        for attempt in range(RATE_LIMIT_RETRIES + 1):
+        # Once a request has used up every retry on 429, the portal is still limiting us:
+        # later requests in this run fail fast instead of each waiting out the backoff again.
+        retries = 0 if getattr(self, "rate_limited", False) else RATE_LIMIT_RETRIES
+        for attempt in range(retries + 1):
             r = self.session.post(
                 f"{PORTAL_BASE}/{endpoint}",
                 json=payload,
                 headers=self.api_headers,
                 timeout=15,
             )
-            if r.status_code != 429 or attempt == RATE_LIMIT_RETRIES:
+            if r.status_code != 429:
+                break
+            if attempt == retries:
+                self.rate_limited = True
                 break
             try:
                 wait = float(r.headers.get("Retry-After"))
             except (TypeError, ValueError):
+                wait = None
+            if wait is None or not math.isfinite(wait) or wait < 0:
                 wait = 60 * 2 ** attempt
             time.sleep(min(wait, 300))
         r.raise_for_status()
