@@ -483,8 +483,26 @@ def _try_browser_bypass(url, dest_path, direct=False):
 
 
 def nofile_marker(dest_path):
-    """Marker beside a download the source listed but served empty."""
+    """Marker beside a download the source listed but served empty or as a non-document image."""
     return dest_path.with_name(dest_path.name + ".nofile")
+
+
+def _image_type(resp):
+    """The image type of a 200 response, read from its magic bytes, or None. The
+    Content-Type alone is not trusted: an error or challenge page labelled image/*
+    would otherwise be marked as a file the source never had."""
+    if resp.status_code != 200:
+        return None
+    content = resp.content if isinstance(resp.content, bytes) else b""
+    if content.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if content.startswith(b"\x89PNG"):
+        return "image/png"
+    if content.startswith(b"GIF8"):
+        return "image/gif"
+    if content.startswith((b"II*\x00", b"MM\x00*")):
+        return "image/tiff"
+    return None
 
 
 def _viewer_iframe_url(resp, url):
@@ -567,6 +585,16 @@ def download_pdf(url, dest_path, headers=None, verify=True):
             nofile_marker(dest_path).write_text(json.dumps(
                 {"url": url, "at": datetime.now().astimezone().isoformat(timespec="seconds")}))
             print(f"  download: source has no file (empty 200) for {url}", flush=True)
+            return False
+        image = _image_type(resp)
+        if image and not inner:
+            # A photo posted as a document: the source serves it correctly, there is
+            # no text to extract, and fetching it again changes nothing.
+            nofile_marker(dest_path).write_text(json.dumps(
+                {"url": url, "at": datetime.now().astimezone().isoformat(timespec="seconds"),
+                 "reason": "image", "content_type": image}))
+            print(f"  download: source file is an image, not a document ({image}) "
+                  f"for {url}", flush=True)
             return False
         print(f"  download: non-PDF response ({resp.status_code}, "
               f"{resp.headers.get('Content-Type', '?')}) for {fetched}", flush=True)
