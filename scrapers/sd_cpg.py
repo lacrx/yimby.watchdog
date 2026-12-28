@@ -241,7 +241,7 @@ def fetch(slug, cfg, state, deadline, today=None):
         dest = docs_dir / f"{mid}-{kind}-{stem}.pdf"
         if dest.exists():
             continue
-        if download_pdf(url, dest):
+        if download_pdf(url, dest, dead_link_ok=True):
             extract_text(dest)
             added += 1
             print(f"  {body} {iso} {kind}: {text[:50]}")
