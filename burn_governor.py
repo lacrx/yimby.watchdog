@@ -118,7 +118,7 @@ def read_usage():
 
 def pipeline_running():
     """True while civic-pipeline holds data/.pipeline.pid. Checked before every step:
-    the 1 AM run does its own cold extraction until 4, on the same queue."""
+    the 1 AM run does its own cold extraction until 2, on the same queue."""
     try:
         pid = int((ROOT / "data" / ".pipeline.pid").read_text().strip())
         os.kill(pid, 0)
