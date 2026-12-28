@@ -4,7 +4,7 @@
 #
 # Cron (every 15 min in the burn hours; the governor itself decides whether to work).
 # Minute 5 onward, so the 1 AM pipeline has written its pidfile; the governor waits for
-# it to finish its own cold extraction (until 2) and then burns until 6.
+# it to finish its own cold extraction (until 4) and then burns until 6.
 #   5-59/15 1-5 * * *  cd ~/repos/yimby.watchdog && ./burn-governor >> data/burn-governor.log 2>&1
 #   5-59/15 6-10 * * 5 cd ~/repos/yimby.watchdog && ./burn-governor >> data/burn-governor.log 2>&1
 
