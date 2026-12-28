@@ -5,7 +5,7 @@ description: Use when running or configuring the civic monitoring pipeline, adju
 
 # Civic Pipeline — Nightly Meeting Monitor
 
-Automated ingestion of Oceanside, NCTD, SANDAG, SD County BOS, and CA Coastal Commission meetings, plus building permits and intel feeds. Runs nightly from 1:00 AM to about 2:30 AM via cron, with an evening catch at 6 PM Tue-Fri.
+Automated ingestion of Oceanside, NCTD, SANDAG, SD County BOS, and CA Coastal Commission meetings, plus building permits and intel feeds. Runs nightly 1:00-4:00 AM via cron, with an evening catch at 6 PM Tue-Fri.
 
 ## Nightly Flow
 
@@ -24,13 +24,13 @@ Automated ingestion of Oceanside, NCTD, SANDAG, SD County BOS, and CA Coastal Co
          ├── Merge document records into per-meeting records
          └── Rebuild stale monthly digests (content-hash detection)
 
-         Phase 3 — EXTRACT (remaining time until 2 AM)
+         Phase 3 — EXTRACT (remaining time until 4 AM)
          ├── Structured extraction via claude -p (subscription only)
+         ├── Cold queue in two shards at once (--shard 0/2 and 1/2)
          ├── Newest documents first
-         └── Hard cutoff at 2:00 AM; burn-governor takes the cold queue after
+         └── Hard cutoff at 4:00 AM
 
-~2:30 AM Sync structured data to S3. Pipeline doctor runs diagnostics.
-         (Cold extraction is skipped if hot extraction runs past 2:00.)
+4:00 AM  Sync structured data to S3. Pipeline doctor runs diagnostics.
 
 6:00 PM  Evening catch (Tue-Fri) — refetch + extract, no time limit.
          Matches when cities typically post agendas.
@@ -39,8 +39,8 @@ Automated ingestion of Oceanside, NCTD, SANDAG, SD County BOS, and CA Coastal Co
 ## Cron
 
 ```bash
-# Nightly: fetch current year + extract until 2 AM
-0 1 * * * cd ~/repos/yimby.watchdog && ./civic-pipeline local --deep --years 1 --extract-until 2 >> data/pipeline-cron.log 2>&1
+# Nightly: fetch current year + extract until 4 AM
+0 1 * * * cd ~/repos/yimby.watchdog && ./civic-pipeline local --deep --years 1 --extract-until 4 >> data/pipeline-cron.log 2>&1
 
 # Evening catch: Tue-Fri, no extraction time limit
 0 18 * * 2-5 cd ~/repos/yimby.watchdog && ./civic-pipeline local --deep >> data/pipeline-cron.log 2>&1
