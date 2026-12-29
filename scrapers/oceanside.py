@@ -36,9 +36,16 @@ from lib import http
 from bs4 import BeautifulSoup
 import civic_utils
 from civic_utils import (agency_data_dir, rebuild_doc_index, log_discovery,
-                         normalize_date, unwatched)
+                         normalize_date, unwatched, recheck_due)
 
 RECHECK_DAYS = getattr(civic_utils, "RECHECK_DAYS", 90)
+
+
+def old_meeting_due(meeting_date, have_all):
+    """A meeting past RECHECK_DAYS comes back only for a missing advertised file, and
+    only on recheck_due's weekly day: a failed download used to be final (55 meetings
+    of 2020-21, fetched 2026-06-03, never retried)."""
+    return not have_all and recheck_due("oceanside", meeting_date.strftime("%Y-%m-%d"))
 
 ENV_FILE = REPO_ROOT / ".env"
 if ENV_FILE.exists():
@@ -504,13 +511,14 @@ def cmd_fetch(args):
                 meeting_date = datetime.strptime(m["date"].strip(), "%m/%d/%Y")
             except (ValueError, AttributeError):
                 pass
-            if meeting_date and meeting_date < recency_cutoff:
-                skipped += 1
-                continue
-            # Recent meeting: skip if agenda/minutes already present and no new minutes URL
             prev = state["meetings"].get(mid, {})
             has_agenda = (DOCS_DIR / f"{mid}-agenda.pdf").exists() if m.get("agenda_url") else True
             has_minutes = (DOCS_DIR / f"{mid}-minutes.pdf").exists() if m.get("minutes_url") else True
+            if meeting_date and meeting_date < recency_cutoff and not old_meeting_due(
+                    meeting_date, has_agenda and has_minutes):
+                skipped += 1
+                continue
+            # Recent meeting: skip if agenda/minutes already present and no new minutes URL
             minutes_unchanged = prev.get("minutes_url") == m.get("minutes_url")
             if has_agenda and has_minutes and minutes_unchanged:
                 skipped += 1

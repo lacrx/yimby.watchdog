@@ -910,6 +910,19 @@ def cmd_fetch(args):
             civic_utils.log_failure(slug, f"{cfg['name']} Planning Commission fetch",
                                     platform="drupal", url=sd_planning.BASE,
                                     msg=f"{type(e).__name__}: {str(e)[:200]}")
+    if cfg.get("hearing_officer"):
+        import sd_hearing_officer
+        try:
+            left = 1740 - (time.time() - started)  # as for sdhc below: the phase dies at 1800 s
+            doc_count += sd_hearing_officer.fetch(slug, state,
+                                                  time.time() + max(30, min(240, left - 120)),
+                                                  str(cfg.get("history_start") or ""))
+        except Exception as e:
+            onbase_error = onbase_error or e
+            print(f"ERROR: Hearing Officer fetch failed: {type(e).__name__}: {e}")
+            civic_utils.log_failure(slug, f"{cfg['name']} Hearing Officer fetch",
+                                    platform="drupal", url=sd_hearing_officer.BASE,
+                                    msg=f"{type(e).__name__}: {str(e)[:200]}")
     if cfg.get("housing_commission"):
         import sdhc
         try:

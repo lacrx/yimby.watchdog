@@ -36,6 +36,11 @@ RECHECK_DAYS = getattr(civic_utils, 'RECHECK_DAYS', 90)
 SLUG = "lemon_grove"
 BASE_URL = "https://events.lemongrove.ca.gov"
 LISTING_URL = f"{BASE_URL}/council"
+# The city's own archive page links every past meeting's detail page. The portal's
+# listing shows upcoming meetings only, and a guessed slug misses titles with an
+# "&" ("...City-Council-amp-School-Boar"), so July 2026's joint meeting was lost.
+ARCHIVE_URL = ("https://www.lemongrove.ca.gov/our-government/office-of-the-city-clerk/"
+               "city-council-meetings/archive-city-council-meeting-agendas/")
 
 UUID_RE = re.compile(r'/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$', re.I)
 # Anchored: meeting detail URLs end at the slug. Document URLs append /<uuid>
@@ -89,6 +94,31 @@ def _parse_detail(html, detail_url):
             url = href if href.startswith("http") else f"{BASE_URL}{href}"
             docs.append((url, label))
     return docs
+
+
+def _archive_detail_urls(session):
+    """{YYYY-MM-DD: [detail url, ...]} from the city's archive page, or {} if it fails."""
+    try:
+        r = session.get(ARCHIVE_URL, timeout=30)
+        r.raise_for_status()
+    except requests.RequestException as e:
+        print(f"  Archive page failed: {e}")
+        return {}
+    out = {}
+    for url, dt, _ in _parse_listing(r.text):
+        out.setdefault(dt.strftime("%Y-%m-%d"), [])
+        if url not in out[dt.strftime("%Y-%m-%d")]:
+            out[dt.strftime("%Y-%m-%d")].append(url)
+    return out
+
+
+def _archive_match(urls, body):
+    """The one archive URL for a date, or the one sharing the body's first words."""
+    if len(urls) == 1:
+        return urls[0]
+    words = [w for w in re.findall(r"[a-z]+", body.lower()) if len(w) > 2][:3]
+    hits = [u for u in urls if all(w in u.lower() for w in words)]
+    return hits[0] if len(hits) == 1 else None
 
 
 def _guess_detail_url(session, body, dt):
@@ -172,6 +202,7 @@ def cmd_fetch(args):
     # The listing only shows upcoming events, so past meetings drop off before
     # their documents are posted. Add recheck candidates from stored detail URLs.
     work = {}
+    archive = None  # fetched once, only if a stored meeting lacks its detail URL
     for detail_url, dt, title in events:
         work[f"lg-{_body_slug(title)}-{dt.strftime('%Y%m%d')}"] = (detail_url, dt, title)
     for mdir in sorted(meetings_dir.iterdir()):
@@ -179,17 +210,22 @@ def cmd_fetch(args):
         if mid in work or mid.startswith("lg-agenda-pdf-"):
             continue
         meta = load_json(mdir / "meeting.json")
-        if not meta or meta.get("cancelled"):
+        if not meta or meta.get("cancelled") or meta.get("superseded_by"):
             continue
         try:
             dt = datetime.strptime(meta["date"], "%m/%d/%Y")
         except (KeyError, ValueError):
             continue
-        if (datetime.now() - dt).days > RECHECK_DAYS or dt < cutoff:
+        if dt < cutoff:
             continue
         if not meeting_needs_recheck(mid, docs_dir, meta["date"], max_age_days=RECHECK_DAYS):
             continue
         url = meta.get("detail_url")
+        if not url:
+            if archive is None:
+                archive = _archive_detail_urls(session)
+            url = _archive_match(archive.get(dt.strftime("%Y-%m-%d"), []),
+                                 meta.get("body", ""))
         if not url:
             url = _guess_detail_url(session, meta.get("body", ""), dt)
         if url:
