@@ -754,12 +754,29 @@ def meeting_needs_recheck(meeting_id, docs_dir, meeting_date_str, max_age_days=R
     date_norm = normalize_date(meeting_date_str)
     if not date_norm:
         return False
+    return recheck_due(Path(docs_dir).parent.name, date_norm, max_age_days)
+
+
+WEEKLY_RECHECK_DAY = 6  # Sunday
+
+
+def recheck_due(slug, date_norm, max_age_days=RECHECK_DAYS, now=None):
+    """Is a meeting (YYYY-MM-DD) with no documents due another look tonight?
+
+    Nightly within max_age_days. Older, but on or after the agency's watching_since,
+    once a week on WEEKLY_RECHECK_DAY: after that date a missing document is a loss,
+    and a download that failed once (Escondido's two closed sessions, 2026-07) was
+    otherwise never tried again. Weekly, not nightly, because a meeting that truly
+    has no documents would cost a request a night for good (Thomas, 2026-12-29)."""
+    now = now or datetime.now()
     try:
-        meeting_dt = datetime.strptime(date_norm, "%Y-%m-%d")
-    except ValueError:
+        age = (now - datetime.strptime(date_norm, "%Y-%m-%d")).days
+    except (TypeError, ValueError):
         return False
-    age = (datetime.now() - meeting_dt).days
-    return age <= max_age_days
+    if age <= max_age_days:
+        return True
+    since = watching_since(slug)
+    return bool(since) and date_norm >= since and now.weekday() == WEEKLY_RECHECK_DAY
 
 
 def cmd_list_meetings(slug):

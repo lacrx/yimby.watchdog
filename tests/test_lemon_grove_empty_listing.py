@@ -106,6 +106,34 @@ class TestEmptyListing(unittest.TestCase):
             self._run(_Resp(text=CHANGED_PAGE))
         self.assertEqual(cm.exception.code, 3)
 
+    def test_stored_meeting_without_url_is_found_on_the_archive(self):
+        dt = datetime.now() - timedelta(days=2)
+        for name, extra in [("lg-regular-city-council-meeting-x", {}),
+                            ("lg-old-duplicate-x", {"superseded_by": "lg-regular-city-council-meeting-x"})]:
+            mdir = self.data / "meetings" / name
+            mdir.mkdir(parents=True)
+            (mdir / "meeting.json").write_text(json.dumps(dict(
+                id=name, body="Regular City Council Meeting", date=dt.strftime("%m/%d/%Y"), **extra)))
+        detail = f"/council/Detail/{dt:%Y-%m-%d}-1800-Regular-City-Council-Meeting"
+        uuid = "f125d50e-fa80-404d-91f5-b51f0103aa47"
+        pages = {lemon_grove.ARCHIVE_URL: f"<a href='https://events.lemongrove.ca.gov{detail}'>Council</a>",
+                 lemon_grove.BASE_URL + detail: f"<a href='{detail}/{uuid}'>Agenda</a>"}
+        got = []
+
+        class S(_Session):
+            def get(self, url, **kw):
+                got.append(url)
+                return _Resp(text=pages.get(url, EMPTY_PAGE))
+
+        saved = []
+        with mock.patch.object(lemon_grove.http, "session", lambda *a, **k: S(None)), \
+                mock.patch.object(lemon_grove, "meeting_needs_recheck", lambda *a, **k: True), \
+                mock.patch.object(lemon_grove, "download_pdf", lambda u, d, **k: saved.append(d.name)):
+            lemon_grove.cmd_fetch(Namespace(years="1"))
+        self.assertEqual(got.count(lemon_grove.ARCHIVE_URL), 1)
+        self.assertIn(lemon_grove.BASE_URL + detail, got)
+        self.assertEqual(saved, ["lg-regular-city-council-meeting-x-Agenda.pdf"])
+
     def test_detail_documents_found_on_lowercase_paths(self):
         uuid = "f125d50e-fa80-404d-91f5-b51f0103aa47"
         html = (f"<a href='/default/detail/2027-01-12-1800-Regular-Council/{uuid}'>Agenda</a>"
@@ -115,6 +143,20 @@ class TestEmptyListing(unittest.TestCase):
     def test_detail_re_is_case_insensitive(self):
         html = "<a href='/Default/detail/2027-01-12-1800-Regular-Council'>Council</a>"
         self.assertEqual(len(lemon_grove._parse_listing(html)), 1)
+
+
+
+@unittest.skipIf(lemon_grove is None, "requests/bs4 not installed")
+class TestArchiveMatch(unittest.TestCase):
+    URLS = ["https://events.lemongrove.ca.gov/council/Detail/2026-07-28-1800-Special-Joint-Meeting-City-Council-amp-School-Boar"]
+
+    def test_single_url_for_the_date_wins(self):
+        self.assertEqual(lemon_grove._archive_match(self.URLS, "Sp Jt Meeting: LG School"), self.URLS[0])
+
+    def test_two_urls_pick_by_body_words(self):
+        urls = self.URLS + ["https://events.lemongrove.ca.gov/council/Detail/2026-07-28-1700-Regular-Planning-Commission-Meeting"]
+        self.assertEqual(lemon_grove._archive_match(urls, "Regular Planning Commission Meeting"), urls[1])
+        self.assertIsNone(lemon_grove._archive_match(urls, "Budget Workshop"))
 
 
 if __name__ == "__main__":
