@@ -64,8 +64,9 @@ civic-pipeline local (cron: 1am nightly, 6pm Tue-Fri --hot-only)
   ├── Re-merge with the new extractions, sync structured data to S3
   └── pipeline_doctor health check
 
-burn-governor (cron, every 15 min 1-6 AM and Fri 6-11 AM)
-  └── Cold backlog in four shards, only while weekly usage is behind pace
+burn-governor (cron, every 15 min 1-6 AM, 10 AM-5 PM and Fri 6-11 AM)
+  └── Cold backlog on 1 to 8 steered workers, only while weekly usage is behind pace;
+      by day only after 15 idle minutes, stopping when someone else uses the plan
 
 escribe-sweep (cron, a few times a day)
   └── Retry eScribe downloads blocked by the Cloudflare challenge
@@ -190,7 +191,7 @@ Local cron:
 | 1:00 AM daily | Full pipeline: scrape all, permits, status refresh, merge + rollup, hot + cold extraction until 4:00 |
 | 6:00 PM Tue-Fri | Evening catch (`--hot-only`): scrape + recent-meeting extraction (agendas often posted afternoon before meetings) |
 | 4:17, 8:17, 11:17, 14:17, 21:17 | `escribe-sweep`: retry Cloudflare-blocked eScribe downloads |
-| every 15 min, 1-6 AM and Fri 6-11 AM | `burn-governor`: spend unused weekly plan allowance on the cold backlog, four shards at once, only while usage is behind pace. Decisions in `data/pipeline/burn-governor.jsonl` |
+| every 15 min, 1-6 AM, 10 AM-5 PM and Fri 6-11 AM | `burn-governor`: spend unused weekly plan allowance on the cold backlog, 1 to 8 workers steered to the window room, only while usage is behind pace. By day it waits for 15 idle minutes and stops when the plan is in use. Decisions in `data/pipeline/burn-governor.jsonl` |
 
 ### Cron Setup
 
@@ -200,6 +201,7 @@ Local cron:
 17 4,8,11,14,21 * * * cd ~/repos/yimby.watchdog && ./escribe-sweep >> data/escribe-sweep.log 2>&1
 5-59/15 1-5 * * * cd ~/repos/yimby.watchdog && ./burn-governor >> data/burn-governor.log 2>&1
 5-59/15 6-10 * * 5 cd ~/repos/yimby.watchdog && ./burn-governor >> data/burn-governor.log 2>&1
+5-59/15 10-16 * * * cd ~/repos/yimby.watchdog && ./burn-governor >> data/burn-governor.log 2>&1
 ```
 
 ### Unattended auth for `claude -p`

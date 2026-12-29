@@ -25,11 +25,18 @@ def at(day, hour):
 
 
 class Decide(unittest.TestCase):
-    def test_daytime_and_evening_never_burn(self):
-        for h in (7, 10, 14, 19, 23, 0):
+    def test_morning_and_evening_never_burn(self):
+        for h in (7, 9, 17, 19, 23, 0):
             go, why, _ = bg.decide(at(22, h), 5, RESET, 0)
             self.assertFalse(go, h)
             self.assertEqual(why, "outside the burn hours")
+
+    def test_day_slot_has_a_lower_window_cap(self):
+        go, why, _ = bg.decide(at(22, 14), 30, RESET, 50)
+        self.assertEqual((go, why), (True, "day"))
+        go, why, _ = bg.decide(at(22, 14), 30, RESET, 61)
+        self.assertFalse(go)
+        self.assertEqual(why, "no window room")
 
     def test_behind_pace_at_night_burns(self):
         # Tue 2 AM, 30% used: reserve 81/24*7+8 = 31.6, week room 33.4; pace line at
@@ -86,9 +93,10 @@ class Usage(unittest.TestCase):
         out = json.dumps({"seven_day": {"utilization": 31, "utilization_precise": 31.4,
                                         "resets_at": "2026-12-25T19:00:00+00:00"},
                           "five_hour": {"utilization": 2.0}})
-        week, resets, window = self.run_usage(0, out)
+        week, resets, window, win_resets = self.run_usage(0, out)
         self.assertEqual((week, window), (31.4, 2.0))
         self.assertEqual(resets, RESET)
+        self.assertIsNone(win_resets)
 
     def test_failure_is_an_error_not_a_guess(self):
         with self.assertRaises(RuntimeError):
@@ -114,6 +122,76 @@ class Usage(unittest.TestCase):
                 mock.patch.object(bg, "run_step") as step:
             self.assertEqual(bg.main([]), 0)
             step.assert_not_called()
+
+
+class Steering(unittest.TestCase):
+    R = bg.DEFAULT_RATE  # 2.5 window points per worker per 15-minute step
+
+    def test_raises_slowly_toward_the_room(self):
+        # 60 points, 30 minutes to the reset: 12 workers would spend it; raise by 2.
+        self.assertEqual(bg.plan_workers(2, self.R, 60, 30, 15), 4)
+        self.assertEqual(bg.plan_workers(4, self.R, 60, 30, 15), 6)
+        self.assertEqual(bg.plan_workers(7, self.R, 60, 30, 15), bg.MAX_WORKERS)
+        # 60 points over 60 minutes is 6 workers: it settles there.
+        self.assertEqual(bg.plan_workers(6, self.R, 60, 60, 15), 6)
+
+    def test_eases_off_when_time_is_long(self):
+        # 30 points over 4 hours is about 1 worker; it steps down by 2, not to 1.
+        self.assertEqual(bg.plan_workers(6, self.R, 30, 240, 15), 4)
+
+    def test_drops_at_once_near_the_cap(self):
+        # 10 points: (10 - 3) / 2.5 = 2 workers keep one step inside it.
+        self.assertEqual(bg.plan_workers(8, self.R, 10, 60, 15), 2)
+
+    def test_no_room_means_no_step(self):
+        self.assertEqual(bg.plan_workers(4, self.R, bg.SAFETY, 60, 15), 0)
+        self.assertEqual(bg.plan_workers(4, self.R, 4.5, 60, 15), 0)
+
+
+class Idle(unittest.TestCase):
+    NOW = at(22, 14)
+    WIN = at(22, 16)
+
+    def prev(self, minutes_ago, window, go=False, resets=None):
+        return {"ts": (self.NOW - timedelta(minutes=minutes_ago)).isoformat(), "go": go,
+                "window": window, "window_resets": (resets or self.WIN).isoformat()}
+
+    def test_flat_window_is_idle(self):
+        self.assertTrue(bg.idle(self.prev(15, 10.0), self.NOW, 10.3, self.WIN))
+
+    def test_rising_window_is_not(self):
+        self.assertFalse(bg.idle(self.prev(15, 10.0), self.NOW, 11.0, self.WIN))
+
+    def test_stale_burning_or_rolled_readings_prove_nothing(self):
+        self.assertFalse(bg.idle(self.prev(40, 10.0), self.NOW, 10.0, self.WIN))
+        self.assertFalse(bg.idle(self.prev(15, 10.0, go=True), self.NOW, 10.0, self.WIN))
+        self.assertFalse(bg.idle(self.prev(15, 10.0, resets=at(22, 13)), self.NOW, 1.0, self.WIN))
+        self.assertFalse(bg.idle(None, self.NOW, 0.0, self.WIN))
+
+    def run_main(self, prev, usage):
+        with tempfile.TemporaryDirectory() as d:
+            log = Path(d) / "g.jsonl"
+            log.write_text(json.dumps(prev) + "\n")
+            with mock.patch.object(bg, "LOG", log), \
+                    mock.patch.object(bg, "datetime", wraps=datetime) as dt, \
+                    mock.patch.object(bg, "pipeline_running", return_value=False), \
+                    mock.patch.object(bg, "read_usage", side_effect=usage), \
+                    mock.patch.object(bg, "run_step", return_value=0) as step:
+                dt.now.return_value = self.NOW
+                bg.main([])
+                return step, [json.loads(l) for l in log.read_text().splitlines()[1:]]
+
+    def test_day_waits_for_proof_of_idle(self):
+        step, rows = self.run_main(self.prev(15, 5.0), [(30, RESET, 9.0, self.WIN)])
+        step.assert_not_called()
+        self.assertEqual(rows[-1]["reason"], "day: not idle yet")
+
+    def test_day_stops_when_someone_else_uses_the_plan(self):
+        # Idle, so it burns; 2 workers x 13 min should cost ~4.3 points, it cost 20.
+        step, rows = self.run_main(self.prev(15, 9.0), [(30, RESET, 9.0, self.WIN),
+                                                        (31, RESET, 29.0, self.WIN)])
+        self.assertEqual(step.call_count, 1)
+        self.assertEqual(rows[-1]["reason"], "day: plan in use by someone else")
 
 
 class Shards(unittest.TestCase):
