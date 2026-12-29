@@ -360,13 +360,17 @@ def _bypass_ok(domain, tier):
     print(f"cf_bypass: OK {domain} ({tier})", flush=True)
 
 
-def _try_browser_bypass(url, dest_path):
+def _try_browser_bypass(url, dest_path, direct=False):
     """Attempt PDF download via Playwright browser session.
 
     Solves the Cloudflare challenge once per domain, then reuses cookies.
     Returns True only if a validated PDF was saved. A domain is given up on
     after CF_DOMAIN_FAIL_LIMIT consecutive failures; a success resets its
     streak, and only a process-wide cause stops every domain at once.
+
+    direct=True skips the cookie tiers and goes straight to the in-browser fetch,
+    for a host where cookies never clear the challenge (Laserfiche): there the
+    cookie tiers cost four extra challenged requests per document.
     """
     global _cf_session, _cf_cookies, _cf_busy_until
     domain = urlparse(url).netloc
@@ -397,7 +401,7 @@ def _try_browser_bypass(url, dest_path):
         return resp.status_code, resp.content, challenged
 
     # Step 1: try with cached cookies via requests
-    if domain in _cf_cookies:
+    if not direct and domain in _cf_cookies:
         status, content, challenged = _fetch(_cf_cookies[domain])
         if status == 200 and _save_pdf(content, dest_path):
             _bypass_ok(domain, "cached-cookies")
@@ -409,6 +413,21 @@ def _try_browser_bypass(url, dest_path):
         # Cached cf_clearance expired or was rejected: drop it and re-solve once
         _cf_cookies.pop(domain, None)
         _cf_session.invalidate(domain)
+
+    if direct:
+        try:
+            data = _cf_session.download(url, dest_path)
+        except BrowserBusy:
+            _cf_busy_until = time.time() + 300
+            return False
+        except Exception as e:
+            _bypass_fail(domain, f"browser download error: {e}")
+            return False
+        if _is_pdf_bytes(data) and dest_path.exists() and _is_pdf_file(dest_path):
+            _bypass_ok(domain, "browser-direct")
+            return True
+        _bypass_fail(domain, "no PDF from browser download")
+        return False
 
     # Step 2: solve challenge, get fresh cookies
     print(f"  cf_bypass: solving Cloudflare challenge for {domain}...", flush=True)

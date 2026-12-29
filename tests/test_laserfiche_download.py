@@ -24,10 +24,16 @@ class DownloadTest(unittest.TestCase):
         self.client = lf.LaserficheClient.__new__(lf.LaserficheClient)
         self.client.repo = "r-test"
         self.client.session = mock.Mock()
+        self.client._last = 0.0
+        self.client.requests = 0
         self.dest = Path(tempfile.mkdtemp()) / "doc.pdf"
+        for target, value in (("_cf_dead_domains", set()), ("DATA_DIR", self.dest.parent)):
+            patcher = mock.patch.object(lf.civic_utils, target, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def run_download(self, resp, bypass_ok):
-        self.client.session.get.return_value = resp
+        self.client.session.request.return_value = resp
         with mock.patch.object(lf.civic_utils, "_try_browser_bypass", return_value=bypass_ok) as bypass, \
                 mock.patch.object(lf.civic_utils, "log_failure") as logged:
             ok = self.client.download_pdf(7, self.dest)
@@ -45,7 +51,18 @@ class DownloadTest(unittest.TestCase):
             response(403, b"<html>Just a moment", {"cf-mitigated": "challenge"}), True)
         self.assertTrue(ok)
         self.assertEqual(bypass.call_args.args[1], self.dest)
+        self.assertTrue(bypass.call_args.kwargs["direct"])  # no cookie tiers: 4 fewer challenged GETs
         logged.assert_not_called()
+
+    def test_a_429_stops_the_run_instead_of_trying_the_bypass(self):
+        self.client.session.request.return_value = response(
+            429, b"<html><title>Just a moment...</title>", {"cf-mitigated": "challenge"})
+        self.client.session.request.return_value.url = "https://x/"
+        with mock.patch.object(lf.civic_utils, "_try_browser_bypass") as bypass:
+            with self.assertRaises(lf.PortalBlocked):
+                self.client.download_pdf(7, self.dest)
+        bypass.assert_not_called()
+        self.assertGreater(lf.blocked_until(), 0)
 
     def test_bare_403_or_503_is_treated_as_a_challenge(self):
         for status in (403, 503):
@@ -54,7 +71,7 @@ class DownloadTest(unittest.TestCase):
             bypass.assert_called_once()
 
     def test_a_network_error_is_logged_not_raised(self):
-        self.client.session.get.side_effect = ConnectionError("reset")
+        self.client.session.request.side_effect = ConnectionError("reset")
         with mock.patch.object(lf.civic_utils, "_try_browser_bypass") as bypass, \
                 mock.patch.object(lf.civic_utils, "log_failure") as logged:
             ok = self.client.download_pdf(7, self.dest)
@@ -74,6 +91,13 @@ class DownloadTest(unittest.TestCase):
         self.assertFalse(ok)
         bypass.assert_not_called()
         self.assertEqual(logged.call_args.kwargs["msg"], "no PDF")
+
+
+    def test_no_request_once_the_bypass_gave_up_on_the_host(self):
+        lf.civic_utils._cf_dead_domains.add("portal.laserfiche.com")
+        ok = self.client.download_pdf(7, self.dest)
+        self.assertFalse(ok)
+        self.client.session.request.assert_not_called()
 
 
 if __name__ == "__main__":

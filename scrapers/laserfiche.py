@@ -5,12 +5,20 @@ Laserfiche Public Portal scraper — for agencies using portal.laserfiche.com.
 Navigates folder tree via JSON API, downloads PDF documents.
 Session established via plain GET — no headless browser needed.
 
+Be a polite client (2026-12-29). The portal sits behind Cloudflare, which answered our
+~400-request nightly walk with a challenge (429 or 403 with cf-mitigated) and kept workhorse
+out for about ten minutes at a time; every retry extended it. So: one request at a time at
+MIN_INTERVAL, one listing call per folder (names come back with it), no listing of meeting
+folders we already hold, and at the first challenge stop and leave the host alone for
+BLOCK_COOLDOWN_MIN, across agencies, since Poway and Vista share the host and our address.
+
 Usage:
     python laserfiche.py fetch --agency poway [--years N]
     python laserfiche.py list --agency poway
 """
 
 import argparse
+import json
 import re
 import sys
 import time
@@ -29,26 +37,63 @@ from civic_utils import (
     extract_text, save_json, load_json,
     safe_filename, agency_data_dir, load_agencies, rebuild_doc_index,
     cmd_list_meetings, log_discovery, USER_AGENT,
-    meeting_needs_recheck,
 )
 import civic_utils
 
 RECHECK_DAYS = getattr(civic_utils, "RECHECK_DAYS", 90)
 
 PORTAL_BASE = "https://portal.laserfiche.com/Portal"
-RATE_LIMIT_RETRIES = 3
+MIN_INTERVAL = 1.5  # seconds between any two requests to the portal
+BLOCK_COOLDOWN_MIN = 60
 FULL_WALK_DAYS = 7
+DOC_GIVE_UP_RUNS = 3
+DOWNLOAD_BUDGET = 150  # documents per agency per run; a backlog drains newest first over nights
+LISTING_PAGE = 500
 
 YEAR_RE = re.compile(r'(\d{4})')
 CANCEL_RE = re.compile(r"cancel", re.IGNORECASE)
 DECADE_RE = re.compile(r'(\d{4})-(\d{4})')
 
 
+class PortalBlocked(requests.RequestException):
+    """Cloudflare challenged us. Retrying only extends the block, so the run stops here."""
+
+
+def _block_file():
+    return civic_utils.DATA_DIR / ".laserfiche-blocked-until"
+
+
+def blocked_until():
+    """Epoch seconds until which the portal is left alone, or 0."""
+    try:
+        until = float(_block_file().read_text().strip())
+    except (OSError, ValueError):
+        return 0.0
+    return until if until > time.time() else 0.0
+
+
+def mark_blocked():
+    try:
+        _block_file().write_text(str(time.time() + BLOCK_COOLDOWN_MIN * 60))
+    except OSError:
+        pass
+
+
+def is_challenge(r):
+    """A rate-limit or bot challenge: 429 of any kind, or anything Cloudflare marked."""
+    return r.status_code == 429 or "cf-mitigated" in r.headers
+
+
+def _page_title(r):
+    m = re.search(rb"<title>(.*?)</title>", (getattr(r, "content", b"") or b"")[:2048], re.I | re.S)
+    return m.group(1).decode("utf-8", "replace").strip() if m else ""
+
+
 class LaserficheClient:
     def __init__(self, repo, browse_id=None):
         self.repo = repo
         self.session = http.session()
-        # 429 is handled in _post, with the wait the portal asks for; fast retries only burn the window.
+        # A 429 here is a Cloudflare challenge, not a quota: never retry it.
         policy = http.retry_policy()
         policy.status_forcelist = frozenset(s for s in policy.status_forcelist if s != 429)
         adapter = HTTPAdapter(max_retries=policy)
@@ -59,50 +104,61 @@ class LaserficheClient:
             "Content-Type": "application/json; charset=utf-8",
             "X-Requested-With": "XMLHttpRequest",
         }
+        self._last = 0.0
+        self.requests = 0
         url = f"{PORTAL_BASE}/Browse.aspx?repo={repo}"
         if browse_id:
             url += f"&id={browse_id}"
-        self.session.get(url, timeout=15)
+        self._check(self._request("GET", url, timeout=15))
         self.api_headers["Referer"] = url
 
-    def _post(self, endpoint, payload):
-        """POST to the portal. A 429 waits Retry-After (or 60/120/240 s) and retries."""
-        for attempt in range(RATE_LIMIT_RETRIES + 1):
-            r = self.session.post(
-                f"{PORTAL_BASE}/{endpoint}",
-                json=payload,
-                headers=self.api_headers,
-                timeout=15,
-            )
-            if r.status_code != 429 or attempt == RATE_LIMIT_RETRIES:
-                break
-            try:
-                wait = float(r.headers.get("Retry-After"))
-            except (TypeError, ValueError):
-                wait = 60 * 2 ** attempt
-            time.sleep(min(wait, 300))
+    def _request(self, method, url, **kwargs):
+        wait = self._last + MIN_INTERVAL - time.monotonic()
+        if wait > 0:
+            time.sleep(wait)
+        try:
+            return self.session.request(method, url, **kwargs)
+        finally:
+            self._last = time.monotonic()
+            self.requests += 1
+
+    def _check(self, r):
+        if is_challenge(r):
+            mark_blocked()
+            raise PortalBlocked(
+                f"{r.status_code} challenge from {r.url} (cf-mitigated={r.headers.get('cf-mitigated')}, "
+                f"title={_page_title(r)!r}); leaving the portal alone for {BLOCK_COOLDOWN_MIN} min",
+                response=r)
         r.raise_for_status()
-        return r.json().get("data", {})
+        return r
 
-    def get_folder_ids(self, folder_id):
-        data = self._post(
-            "FolderListingService.aspx/GetFolderListingIds",
-            {"repoName": self.repo, "folderId": folder_id,
-             "sortColumn": "Name", "sortAscending": True},
-        )
-        return [int(x) for x in data] if isinstance(data, list) else []
+    def _post(self, endpoint, payload):
+        r = self._request("POST", f"{PORTAL_BASE}/{endpoint}", json=payload,
+                          headers=self.api_headers, timeout=15)
+        return self._check(r).json().get("data", {})
 
-    def get_folder_info(self, folder_id):
-        """Returns folder dict, or None if entry is a document."""
-        data = self._post(
-            "FolderListingService.aspx/GetFolderListing2",
-            {"repoName": self.repo, "folderId": folder_id,
-             "getNewListing": True, "start": 0, "end": 5,
-             "sortColumn": "Name", "sortAscending": False},
-        )
-        if data.get("failed") and "Mismatched entry type" in str(data.get("errMsg", "")):
-            return None
-        return data
+    def list_folder(self, folder_id):
+        """Children of a folder as dicts with name, entryId, type (0 = folder) and extension.
+
+        None if the entry is a document. One request per LISTING_PAGE children.
+        """
+        results, start = [], 0
+        while True:
+            data = self._post(
+                "FolderListingService.aspx/GetFolderListing2",
+                {"repoName": self.repo, "folderId": folder_id,
+                 "getNewListing": True, "start": start, "end": start + LISTING_PAGE,
+                 "sortColumn": "Name", "sortAscending": False},
+            )
+            if data.get("failed"):
+                if "Mismatched entry type" in str(data.get("errMsg", "")):
+                    return None
+                raise requests.RequestException(f"listing folder {folder_id}: {data.get('errMsg')}")
+            page = data.get("results") or []
+            results.extend(page)
+            start += LISTING_PAGE
+            if not page or start >= int(data.get("totalEntries") or 0):
+                return results
 
     def get_doc_info(self, entry_id):
         return self._post(
@@ -120,16 +176,28 @@ class LaserficheClient:
         way Vista and Poway did for weeks.
         """
         url = f"{PORTAL_BASE}/ElectronicFile.aspx?docid={doc_id}&repo={self.repo}"
+        if "portal.laserfiche.com" in civic_utils._cf_dead_domains:
+            # The bypass gave up on this host for the run; another challenged GET per document
+            # only tells Cloudflare we are still hammering it. cmd_fetch stops downloading here.
+            return False
         try:
-            r = self.session.get(url, timeout=120)
-            status, challenged = r.status_code, "cf-mitigated" in r.headers or r.status_code in (403, 429, 503)
+            r = self._request("GET", url, timeout=120)
+            if r.status_code == 429:  # a rate limit, unlike the standing 403 on this endpoint
+                self._check(r)
+            status, challenged = r.status_code, "cf-mitigated" in r.headers or r.status_code in (403, 503)
             if status == 200 and b"%PDF" in r.content[:10]:
                 dest_path.write_bytes(r.content)
                 return True
+        except PortalBlocked:
+            raise
         except Exception as e:  # noqa: BLE001  a network error is a failed download, logged below
             status, challenged = type(e).__name__, False
-        if challenged and civic_utils._try_browser_bypass(url, dest_path):
-            return True
+        if challenged:
+            try:
+                if civic_utils._try_browser_bypass(url, dest_path, direct=True):
+                    return True
+            finally:
+                self._last = time.monotonic()  # the browser's requests count toward the spacing
         civic_utils.log_failure(civic_utils._agency_from_path(dest_path), "laserfiche download",
                                 platform="laserfiche", url=url, status=status,
                                 msg="challenged; browser bypass failed" if challenged else "no PDF")
@@ -189,34 +257,27 @@ def folder_in_year_range(name, min_year, max_year):
     return True
 
 
-def collect_docs(client, folder_id, min_year, max_year, depth=0):
-    """Recursively find documents. Returns [(entry_id, parent_folder_name)]."""
+def collect_docs(client, folder_id, min_year, max_year, skip=None, depth=0, folder_name=""):
+    """Recursively find documents. Returns [(entry_id, parent_folder_name, doc_name)].
+
+    `skip(name)` True means a subfolder is not listed at all: a meeting folder we already hold.
+    """
     if depth > 6:
         return []
-
-    child_ids = client.get_folder_ids(folder_id)
-    if not child_ids:
-        return []
-
-    first = client.get_folder_info(child_ids[0])
-    time.sleep(0.2)
-
-    if first is None:
-        info = client.get_folder_info(folder_id)
-        parent_name = info.get("name", "") if info else ""
-        return [(cid, parent_name) for cid in child_ids]
-
+    children = client.list_folder(folder_id) or []
     results = []
-    for cid in child_ids:
-        info = client.get_folder_info(cid)
-        time.sleep(0.2)
-        if info is None:
-            continue
-        name = info.get("name", "")
-        if not folder_in_year_range(name, min_year, max_year):
-            continue
-        results.extend(collect_docs(client, cid, min_year, max_year, depth + 1))
-
+    for child in children:
+        name = child.get("name", "")
+        if child.get("type") == 0:
+            if not folder_in_year_range(name, min_year, max_year) or (skip and skip(name)):
+                continue
+            results.extend(collect_docs(client, child["entryId"], min_year, max_year,
+                                        skip, depth + 1, name))
+        elif (child.get("extension") or "").lower() == "pdf":
+            results.append((child["entryId"], folder_name, name))
+        # No extension is a scanned (imaged) entry with no electronic file: ElectronicFile.aspx
+        # 404s it. Three such 404s used up the browser bypass's failure limit and every real
+        # PDF after them went unfetched.
     return results
 
 
@@ -255,15 +316,32 @@ def cmd_fetch(args):
     min_year = cutoff_dt.year
     max_year = now.year + 1
 
-    client = LaserficheClient(repo, browse_id)
     print(f"Fetching {cfg.get('name', slug)} meetings (Laserfiche)...")
+    until = blocked_until()
+    if until:
+        msg = (f"portal challenged us earlier; leaving it alone until "
+               f"{datetime.fromtimestamp(until):%H:%M}")
+        print(f"ERROR: {slug}: {msg}")
+        civic_utils.log_failure(slug, "laserfiche listing", platform="laserfiche",
+                                status="cooldown", msg=msg)
+        sys.exit(1)
+    try:
+        client = LaserficheClient(repo, browse_id)
+    except requests.RequestException as e:
+        print(f"ERROR: {slug}: {e}")
+        civic_utils.log_failure(slug, "laserfiche listing", platform="laserfiche",
+                                status=getattr(getattr(e, "response", None), "status_code",
+                                               type(e).__name__), msg=str(e))
+        sys.exit(1)
 
     new_meetings = 0
     doc_count = 0
     failed_bodies = []
+    blocked = False
+    budget = DOWNLOAD_BUDGET
 
-    # A full walk of every year folder is hundreds of portal requests; the portal rate-limits
-    # that. Walk only the recheck window unless the last full walk is a week old.
+    # A full walk of every year folder is hundreds of portal requests. Walk only the recheck
+    # window unless the last full walk is FULL_WALK_DAYS old.
     walk_min_year = min_year
     full_walk = True
     last_walk = state.get("last_full_walk")
@@ -275,38 +353,71 @@ def cmd_fetch(args):
         except ValueError:
             pass
 
+    # Held means recorded in state AND something on disk. The old code recorded meetings whose
+    # downloads all failed; checking the disk lets those heal on their own, whatever their age.
+    on_disk = {m.group(1) for f in docs_dir.iterdir()
+               if (m := re.match(r"(.+?-\d{8})-", f.name))}
+
+    def is_held(mid):
+        return mid in state["meetings"] and mid in on_disk
+
+    def held(body):
+        """skip() for collect_docs: a meeting folder whose documents we already have."""
+        def skip(name):
+            dt = extract_date(name)
+            return bool(dt) and is_held(make_meeting_id(slug, body, dt))
+        return skip
+
+    deep = getattr(args, "deep", False)
+    doc_failures = state.setdefault("doc_failures", {})
+
     for body, folder_id in body_folders.items():
+        if blocked:
+            failed_bodies.append(body)
+            continue
         print(f"\n  {body} (folder {folder_id})...")
 
         try:
-            raw_docs = collect_docs(client, folder_id, walk_min_year, max_year)
+            raw_docs = collect_docs(client, folder_id, walk_min_year, max_year,
+                                    skip=None if deep else held(body))
         except requests.RequestException as e:
+            blocked = isinstance(e, PortalBlocked)
             resp = getattr(e, "response", None)
+            print(f"ERROR: {slug}: {body} listing: {e}")
             civic_utils.log_failure(
                 slug, "laserfiche listing", platform="laserfiche",
                 status=getattr(resp, "status_code", type(e).__name__),
                 url=f"{PORTAL_BASE}/Browse.aspx?repo={repo}&id={folder_id}",
-                msg=f"{body}: {e}; Retry-After={getattr(resp, 'headers', {}).get('Retry-After')}")
+                msg=f"{body}: {e}")
             failed_bodies.append(body)
             continue
         print(f"    {len(raw_docs)} documents found")
 
         meetings = {}
 
-        for entry_id, parent_name in raw_docs:
+        for entry_id, parent_name, doc_name in raw_docs:
             parent_date = extract_date(parent_name)
 
             if parent_date and parent_date.year >= min_year:
                 dt = parent_date
-                doc_name = parent_name
+                # The item's own name too: with the folder name alone every item in a Poway
+                # packet got one filename, and only the first (often a public comment) was kept.
+                doc_name = f"{parent_name} {doc_name}"
             else:
-                info = client.get_doc_info(entry_id)
-                time.sleep(0.2)
-                ext = info.get("extension", "")
-                if ext and ext.lower() != "pdf":
-                    continue
-                doc_name = info.get("name", str(entry_id))
-                dt = extract_date(doc_name, info.get("metadata"))
+                dt = extract_date(doc_name)
+                if not dt:
+                    try:
+                        info = client.get_doc_info(entry_id)
+                    except requests.RequestException as e:
+                        blocked = isinstance(e, PortalBlocked)
+                        print(f"ERROR: {slug}: {e}")
+                        civic_utils.log_failure(
+                            slug, "laserfiche listing", platform="laserfiche",
+                            status=getattr(getattr(e, "response", None), "status_code", type(e).__name__),
+                            msg=f"{body}: {e}")
+                        failed_bodies.append(body)
+                        break
+                    dt = extract_date(doc_name, info.get("metadata"))
 
             if not dt or dt < cutoff_dt:
                 continue
@@ -337,7 +448,10 @@ def cmd_fetch(args):
         print(f"    {len(meetings)} meetings" +
               (f" ({cancelled_count} cancelled)" if cancelled_count else ""))
 
-        for mid, meeting in sorted(meetings.items()):
+        for mid, meeting in sorted(meetings.items(), key=lambda kv: kv[1]["date"][6:] + kv[1]["date"][:5],
+                                   reverse=True):
+            if blocked or budget <= 0:
+                break
             mdir = meetings_dir / mid
             mdir.mkdir(exist_ok=True)
 
@@ -345,28 +459,66 @@ def cmd_fetch(args):
             meta = {k: v for k, v in meeting.items() if k != "docs"}
             save_json(mdir / "meeting.json", meta)
 
+            if is_held(mid) and not deep:
+                continue
+            if mid in state["meetings"]:
+                print(f"    RECHECK: {meeting['title']} (no documents yet)")
+
+            failed_docs = 0
+            for entry_id, doc_name in meeting["docs"]:
+                # The entry id keeps two items with one truncated name from sharing a file.
+                fname = safe_filename(doc_name, max_len=60)
+                dest = docs_dir / f"{mid}-{fname}-{entry_id}.pdf"
+                if dest.exists() or civic_utils.nofile_marker(dest).exists():
+                    continue
+                if budget <= 0:
+                    failed_docs += 1  # left for the next run, not lost
+                    break
+                budget -= 1
+                try:
+                    ok = client.download_pdf(entry_id, dest)
+                except PortalBlocked as e:
+                    blocked = True
+                    print(f"ERROR: {slug}: {e}")
+                    civic_utils.log_failure(slug, "laserfiche download", platform="laserfiche",
+                                            status=429, msg=str(e))
+                    break
+                key = str(entry_id)
+                if not ok and (civic_utils._cf_bypass_dead
+                               or "portal.laserfiche.com" in civic_utils._cf_dead_domains):
+                    # The bypass itself gave out, so this is no fault of the document: do not
+                    # count it toward giving the document up, and stop downloading this run.
+                    failed_docs += 1
+                    budget = 0
+                    break
+                if ok:
+                    doc_failures.pop(key, None)
+                    if extract_text(dest):
+                        doc_count += 1
+                    continue
+                print(f"      Failed: {doc_name[:50]}")
+                doc_failures[key] = doc_failures.get(key, 0) + 1
+                if doc_failures[key] < DOC_GIVE_UP_RUNS:
+                    failed_docs += 1
+                    continue
+                # Failed on DOC_GIVE_UP_RUNS runs: mark it, so one dead document cannot hold its
+                # meeting (and the newest-first budget) back every night. The doctor still sees
+                # each failure in errors.jsonl.
+                civic_utils.nofile_marker(dest).write_text(json.dumps(
+                    {"entry_id": entry_id, "failed_runs": doc_failures.pop(key),
+                     "marked": datetime.now().isoformat()}))
+                civic_utils.log_failure(slug, "laserfiche download", platform="laserfiche",
+                                        status="given up", msg=f"{doc_name[:60]}: failed on "
+                                        f"{DOC_GIVE_UP_RUNS} runs; marked .nofile")
+
+            # A meeting enters state only once nothing is left to fetch. Recorded with every
+            # download failed, a meeting past RECHECK_DAYS was never tried again: 76 Vista
+            # meetings were lost that way on 2026-12-29.
+            if blocked or failed_docs:
+                continue
             if is_new:
                 new_meetings += 1
                 print(f"    NEW: {meeting['title']}")
-
-            if mid in state["meetings"] and not getattr(args, "deep", False):
-                if not meeting_needs_recheck(mid, docs_dir, meeting.get("date", ""), max_age_days=RECHECK_DAYS):
-                    continue
-                print(f"    RECHECK: {meeting['title']} (no documents yet)")
-
-            for entry_id, doc_name in meeting["docs"]:
-                fname = safe_filename(doc_name, max_len=60)
-                dest = docs_dir / f"{mid}-{fname}.pdf"
-                if dest.exists():
-                    continue
-                if client.download_pdf(entry_id, dest):
-                    text = extract_text(dest)
-                    if text:
-                        doc_count += 1
-                    time.sleep(0.5)
-                else:
-                    print(f"      Failed: {doc_name[:50]}")
-
             state["meetings"][mid] = {
                 "fetched": datetime.now().isoformat(),
                 "body": body,
@@ -374,14 +526,18 @@ def cmd_fetch(args):
             }
 
     state["last_fetch"] = datetime.now().isoformat()
-    if full_walk and not failed_bodies:
+    # A walk that ran out of budget left meetings unrecorded; the narrow walk would not see
+    # the older ones again, so keep walking in full until the backlog is gone.
+    if full_walk and not failed_bodies and not blocked and budget > 0:
         state["last_full_walk"] = state["last_fetch"]
     rebuild_doc_index(slug, state, docs_dir)
     save_json(state_file, state)
     log_discovery(slug, meetings_new=new_meetings, docs_new=doc_count)
     print(f"\nDone. {new_meetings} new meetings, {doc_count} documents extracted.")
-    if failed_bodies:
-        print(f"Listing failed for: {', '.join(failed_bodies)}")
+    print(f"{client.requests} portal requests.")
+    if failed_bodies or blocked:
+        if failed_bodies:
+            print(f"Listing failed for: {', '.join(failed_bodies)}")
         sys.exit(1)
 
 
