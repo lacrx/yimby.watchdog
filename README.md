@@ -299,7 +299,10 @@ Agencies in `agencies.yaml` fall into three operational tiers:
 | Tally-only | `tally_only: true` | Scrape only (for cost projection). No extraction. |
 
 All 23 agencies use full extraction back to `history_start: 2020-01-01`. The
-other two flags exist for forks. One of the 23,
+other two flags exist for forks. Each agency also records `watching_since`, the day
+the pipeline first ran against it. A meeting with no documents counts as lost only
+from that date on; before it, it is backfill. `scripts/coverage_gaps.py` lists the
+losses, and the doctor's no-documents check applies the same floor. One of the 23,
 `sd_cpg`, is San Diego's 41 community planning groups and their Community Planners
 Committee, read by `scrapers/sd_cpg.py`: minutes back to `history_start`, agendas and
 other files for the last `recent_days`.

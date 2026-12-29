@@ -17,6 +17,10 @@
 #   (Thomas, 2026-12-21: the burn governor has the allowance to extract it all).
 #   The fetch re-lists from here each night and downloads only what is missing.
 # lookback_months: a rolling window instead; the further back of the two wins.
+# watching_since: the day the pipeline first ran against this agency (its first
+#   fetch in state.json or data/pipeline-cron.log). A gap after this date is a
+#   loss to chase. A meeting before it is backfill, not loss, and no gap report
+#   counts it (Thomas, 2026-12-29). Never move it later to hide a gap.
 
 agencies:
 
@@ -24,6 +28,7 @@ agencies:
 
   oceanside:
     name: City of Oceanside
+    watching_since: 2026-06-03
     region: north_county_coastal
     history_start: 2020-01-01
     platform: legistar_html
@@ -78,6 +83,7 @@ agencies:
 
   carlsbad:
     name: City of Carlsbad
+    watching_since: 2026-07-01
     # Not watched (2026-12-23): no land use, housing or transport power and under 10%
     # of stored records with a housing item. Fetched, never extracted. See
     # sources/san-diego-county/watch-list.md.
@@ -174,6 +180,7 @@ agencies:
 
   encinitas:
     name: City of Encinitas
+    watching_since: 2026-07-01
     # Not watched (2026-12-23): no land use, housing or transport power and under 10%
     # of stored records with a housing item. Fetched, never extracted. See
     # sources/san-diego-county/watch-list.md.
@@ -204,6 +211,7 @@ agencies:
 
   solana_beach:
     name: City of Solana Beach
+    watching_since: 2026-07-01
     # Not watched (2026-12-23): no land use, housing or transport power and under 10%
     # of stored records with a housing item. Fetched, never extracted. See
     # sources/san-diego-county/watch-list.md.
@@ -241,6 +249,7 @@ agencies:
 
   del_mar:
     name: City of Del Mar
+    watching_since: 2026-07-01
     # Not watched (2026-12-23): no land use, housing or transport power and under 10%
     # of stored records with a housing item. Fetched, never extracted. See
     # sources/san-diego-county/watch-list.md.
@@ -274,6 +283,7 @@ agencies:
 
   san_marcos:
     name: City of San Marcos
+    watching_since: 2026-07-13
     region: north_county_inland
     platform: granicus
     base_url: https://sanmarcos.granicus.com
@@ -285,6 +295,7 @@ agencies:
 
   escondido:
     name: City of Escondido
+    watching_since: 2026-07-13
     # Not watched (2026-12-23): no land use, housing or transport power and under 10%
     # of stored records with a housing item. Fetched, never extracted. See
     # sources/san-diego-county/watch-list.md.
@@ -314,6 +325,7 @@ agencies:
 
   poway:
     name: City of Poway
+    watching_since: 2026-07-13
     region: north_county_inland
     platform: laserfiche
     base_url: https://portal.laserfiche.com
@@ -329,6 +341,7 @@ agencies:
 
   vista:
     name: City of Vista
+    watching_since: 2026-07-13
     region: north_county_inland
     platform: laserfiche
     base_url: https://portal.laserfiche.com
@@ -348,6 +361,7 @@ agencies:
 
   chula_vista:
     name: City of Chula Vista
+    watching_since: 2026-07-14
     region: south_county
     platform: escribe
     base_url: https://pub-chulavista.escribemeetings.com
@@ -360,6 +374,7 @@ agencies:
 
   national_city:
     name: City of National City
+    watching_since: 2026-07-14
     region: south_county
     platform: escribe
     base_url: https://pub-nationalcity.escribemeetings.com
@@ -371,6 +386,7 @@ agencies:
 
   imperial_beach:
     name: City of Imperial Beach
+    watching_since: 2026-07-14
     region: south_county
     platform: escribe
     base_url: https://pub-imperialbeach.escribemeetings.com
@@ -382,6 +398,7 @@ agencies:
 
   la_mesa:
     name: City of La Mesa
+    watching_since: 2026-07-14
     region: east_county
     platform: escribe
     base_url: https://pub-lamesa.escribemeetings.com
@@ -394,6 +411,7 @@ agencies:
 
   san_diego:
     name: City of San Diego
+    watching_since: 2026-07-14
     # Not watched (2026-12-23): no land use, housing or transport power and under 10%
     # of stored records with a housing item. Fetched, never extracted. See
     # sources/san-diego-county/watch-list.md.
@@ -453,6 +471,7 @@ agencies:
 
   el_cajon:
     name: City of El Cajon
+    watching_since: 2026-07-13
     # Not watched (2026-12-23): no land use, housing or transport power and under 10%
     # of stored records with a housing item. Fetched, never extracted. See
     # sources/san-diego-county/watch-list.md.
@@ -472,6 +491,7 @@ agencies:
 
   coronado:
     name: City of Coronado
+    watching_since: 2026-07-13
     region: south_county
     platform: escribe  # moved from PrimeGov (coronado.primegov.com ends 2025-05-14)
     base_url: https://pub-coronado.escribemeetings.com
@@ -483,6 +503,7 @@ agencies:
 
   santee:
     name: City of Santee
+    watching_since: 2026-07-13
     region: east_county
     platform: santee_cms
     base_url: https://www.cityofsanteeca.gov
@@ -494,6 +515,7 @@ agencies:
 
   lemon_grove:
     name: City of Lemon Grove
+    watching_since: 2026-07-13
     # Not watched (2026-12-23): no land use, housing or transport power and under 10%
     # of stored records with a housing item. Fetched, never extracted. See
     # sources/san-diego-county/watch-list.md.
@@ -512,6 +534,7 @@ agencies:
 
   sd_cpg:
     name: San Diego Community Planning Groups
+    watching_since: 2026-12-22
     region: central
     # scrapers/sd_cpg.py: the 41 Council-recognized community planning groups and
     # their Community Planners Committee. Advisory only (Council Policy 600-24),
@@ -532,6 +555,7 @@ agencies:
 
   nctd:
     name: North County Transit District
+    watching_since: 2026-06-09
     region: transit
     platform: custom_html
     base_url: https://gonctd.com/boardagenda/
@@ -556,6 +580,7 @@ agencies:
 
   sandag:
     name: SANDAG
+    watching_since: 2026-06-25
     region: transit
     platform: escribe
     base_url: https://pub-sandag.escribemeetings.com
@@ -571,6 +596,7 @@ agencies:
 
   sdcounty:
     name: County of San Diego
+    watching_since: 2026-06-25
     region: county
     platform: legistar_odata
     api_base: https://webapi.legistar.com/v1/sdcounty
@@ -583,6 +609,7 @@ agencies:
 
   coastal:
     name: California Coastal Commission
+    watching_since: 2026-06-25
     region: state
     platform: coastal_api
     api_base: https://api.coastal.ca.gov/agendas/v1
