@@ -47,6 +47,9 @@ MIN_INTERVAL = 1.5  # seconds between any two requests to the portal
 BLOCK_COOLDOWN_MIN = 60
 FULL_WALK_DAYS = 7
 DOC_GIVE_UP_RUNS = 3
+# No new download starts after this, so a slow night ends inside the pipeline's 30-minute
+# PHASE_TIMEOUT with state saved, instead of being killed with nothing recorded.
+RUN_SECONDS = 25 * 60
 DOWNLOAD_BUDGET = 150  # documents per agency per run; a backlog drains newest first over nights
 LISTING_PAGE = 500
 
@@ -79,6 +82,12 @@ def mark_blocked():
         pass
 
 
+def bypass_unavailable():
+    """The browser bypass will not run now: given up on this host, or another process holds it."""
+    return (civic_utils._cf_bypass_dead or "portal.laserfiche.com" in civic_utils._cf_dead_domains
+            or time.time() < civic_utils._cf_busy_until)
+
+
 def is_challenge(r):
     """A rate-limit or bot challenge: 429 of any kind, or anything Cloudflare marked."""
     return r.status_code == 429 or "cf-mitigated" in r.headers
@@ -93,9 +102,10 @@ class LaserficheClient:
     def __init__(self, repo, browse_id=None):
         self.repo = repo
         self.session = http.session()
-        # A 429 here is a Cloudflare challenge, not a quota: never retry it.
+        # A 429 or 503 here can be a Cloudflare challenge, not a quota or an outage: never retry
+        # it, so is_challenge sees the first one. A real outage fails the body until next run.
         policy = http.retry_policy()
-        policy.status_forcelist = frozenset(s for s in policy.status_forcelist if s != 429)
+        policy.status_forcelist = frozenset(s for s in policy.status_forcelist if s not in (429, 503))
         adapter = HTTPAdapter(max_retries=policy)
         self.session.mount("https://", adapter)
         self.session.mount("http://", adapter)
@@ -176,17 +186,17 @@ class LaserficheClient:
         way Vista and Poway did for weeks.
         """
         url = f"{PORTAL_BASE}/ElectronicFile.aspx?docid={doc_id}&repo={self.repo}"
-        if "portal.laserfiche.com" in civic_utils._cf_dead_domains:
-            # The bypass gave up on this host for the run; another challenged GET per document
-            # only tells Cloudflare we are still hammering it. cmd_fetch stops downloading here.
+        if bypass_unavailable():
+            # The bypass gave up on this host for the run, or another process holds the browser;
+            # another challenged GET per document only tells Cloudflare we are still hammering
+            # it. cmd_fetch stops downloading here.
             return False
         try:
             r = self._request("GET", url, timeout=120)
             if r.status_code == 429:  # a rate limit, unlike the standing 403 on this endpoint
                 self._check(r)
             status, challenged = r.status_code, "cf-mitigated" in r.headers or r.status_code in (403, 503)
-            if status == 200 and b"%PDF" in r.content[:10]:
-                dest_path.write_bytes(r.content)
+            if status == 200 and civic_utils._save_pdf(r.content, dest_path):
                 return True
         except PortalBlocked:
             raise
@@ -257,10 +267,12 @@ def folder_in_year_range(name, min_year, max_year):
     return True
 
 
-def collect_docs(client, folder_id, min_year, max_year, skip=None, depth=0, folder_name=""):
+def collect_docs(client, folder_id, min_year, max_year, skip=None, depth=0, folder_name="",
+                 imaged=None):
     """Recursively find documents. Returns [(entry_id, parent_folder_name, doc_name)].
 
     `skip(name)` True means a subfolder is not listed at all: a meeting folder we already hold.
+    `imaged`, a one-item list, counts the scanned entries skipped, so the log says so.
     """
     if depth > 6:
         return []
@@ -272,9 +284,11 @@ def collect_docs(client, folder_id, min_year, max_year, skip=None, depth=0, fold
             if not folder_in_year_range(name, min_year, max_year) or (skip and skip(name)):
                 continue
             results.extend(collect_docs(client, child["entryId"], min_year, max_year,
-                                        skip, depth + 1, name))
+                                        skip, depth + 1, name, imaged))
         elif (child.get("extension") or "").lower() == "pdf":
             results.append((child["entryId"], folder_name, name))
+        elif imaged is not None:
+            imaged[0] += 1
         # No extension is a scanned (imaged) entry with no electronic file: ElectronicFile.aspx
         # 404s it. Three such 404s used up the browser bypass's failure limit and every real
         # PDF after them went unfetched.
@@ -370,6 +384,8 @@ def cmd_fetch(args):
 
     deep = getattr(args, "deep", False)
     doc_failures = state.setdefault("doc_failures", {})
+    deadline = time.monotonic() + RUN_SECONDS
+    imaged = [0]  # collect_docs counts skipped scanned entries here
 
     for body, folder_id in body_folders.items():
         if blocked:
@@ -379,7 +395,7 @@ def cmd_fetch(args):
 
         try:
             raw_docs = collect_docs(client, folder_id, walk_min_year, max_year,
-                                    skip=None if deep else held(body))
+                                    skip=None if deep else held(body), imaged=imaged)
         except requests.RequestException as e:
             blocked = isinstance(e, PortalBlocked)
             resp = getattr(e, "response", None)
@@ -392,8 +408,12 @@ def cmd_fetch(args):
             failed_bodies.append(body)
             continue
         print(f"    {len(raw_docs)} documents found")
+        if imaged[0]:
+            print(f"    {imaged[0]} scanned entries with no PDF file skipped")
+            imaged[0] = 0
 
         meetings = {}
+        listing_broke = False
 
         for entry_id, parent_name, doc_name in raw_docs:
             parent_date = extract_date(parent_name)
@@ -416,6 +436,7 @@ def cmd_fetch(args):
                             status=getattr(getattr(e, "response", None), "status_code", type(e).__name__),
                             msg=f"{body}: {e}")
                         failed_bodies.append(body)
+                        listing_broke = True
                         break
                     dt = extract_date(doc_name, info.get("metadata"))
 
@@ -435,6 +456,11 @@ def cmd_fetch(args):
                 }
             meetings[mid]["docs"].append((entry_id, doc_name))
 
+        if listing_broke:
+            # The documents after the break were never grouped: a meeting built from the rest
+            # would be recorded as complete and then skipped as held for good.
+            continue
+
         # Laserfiche has no cancelled flag: the clerk says so in the document name
         # ("Agenda Packet 2026 06-02 Cancelled"). Record it rather than letting the
         # row count as a held meeting with a packet.
@@ -450,6 +476,9 @@ def cmd_fetch(args):
 
         for mid, meeting in sorted(meetings.items(), key=lambda kv: kv[1]["date"][6:] + kv[1]["date"][:5],
                                    reverse=True):
+            if not blocked and budget > 0 and time.monotonic() > deadline:
+                print(f"    Out of time after {RUN_SECONDS // 60} min; the rest waits for the next run.")
+                budget = 0
             if blocked or budget <= 0:
                 break
             mdir = meetings_dir / mid
@@ -484,10 +513,10 @@ def cmd_fetch(args):
                                             status=429, msg=str(e))
                     break
                 key = str(entry_id)
-                if not ok and (civic_utils._cf_bypass_dead
-                               or "portal.laserfiche.com" in civic_utils._cf_dead_domains):
-                    # The bypass itself gave out, so this is no fault of the document: do not
-                    # count it toward giving the document up, and stop downloading this run.
+                if not ok and bypass_unavailable():
+                    # The bypass gave out or another process holds the browser, so this is no
+                    # fault of the document: do not count it toward giving the document up, and
+                    # stop downloading this run.
                     failed_docs += 1
                     budget = 0
                     break
