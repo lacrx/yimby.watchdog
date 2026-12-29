@@ -943,6 +943,7 @@ def diagnose(dry_run=False):
             configured = list(configured.values())
         bodies = {_normalize_body(b) for b in configured if isinstance(b, str)}
         bodies.discard("")
+        since = civic_utils.watching_since(slug)
         # List the docs dir once; sorted names allow prefix lookups by bisect.
         doc_names = []
         if docs_dir_path.exists():
@@ -990,6 +991,8 @@ def diagnose(dry_run=False):
             age_days = (now - mdt).days
             if age_days < 7 or age_days > RECHECK_DAYS:
                 continue
+            if since and norm < since:
+                continue  # before we started watching: backfill, not loss
             mine = _docs_for(doc_names, mid)
             if mine and all(cancel_re.search(n) for n in mine):
                 continue  # only doc is a cancellation notice

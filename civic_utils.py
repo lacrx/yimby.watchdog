@@ -146,6 +146,14 @@ def load_agencies(enabled_only=True):
     return dict(_agencies_cache)
 
 
+def watching_since(slug):
+    """The day the pipeline first ran against `slug`, as 'YYYY-MM-DD', or None.
+    A meeting dated after it with no documents is a loss; one dated before it is
+    backfill, which no gap report counts (Thomas, 2026-12-29)."""
+    v = load_agencies(enabled_only=False).get(slug, {}).get("watching_since")
+    return str(v)[:10] if v else None
+
+
 def body_listed(body, entries):
     """True when `body` is one of `entries` (lower case): equal to an entry, or the
     entry followed by a space ("Youth Commission - March 1, 2023"). A leading
