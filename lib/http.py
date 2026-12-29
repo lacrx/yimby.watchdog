@@ -8,6 +8,10 @@ timeout and almost none retried. One module, one policy:
 - A connect failure, a dropped connection, a 429 or a 5xx is retried with backoff (0, 4,
   8 s); a read timeout is retried once, since a stalled host usually stays stalled and
   callers pass long read timeouts. A server's Retry-After is honoured up to MAX_BACKOFF, never longer.
+- **A Cloudflare challenge or 429 is not retried** (2026-12-29). Each retry inside a
+  Cloudflare block extends it; Laserfiche got 429s on three nights running this way. The
+  caller gets the response at once, and it counts for the breaker. A 429 from a site not
+  behind Cloudflare, and any plain 5xx, is still retried, honouring Retry-After.
 - Every request has a timeout, even when the caller forgot one.
 - **Circuit breaker.** A request fails for the breaker when it gets no response (refused,
   reset, timeout) or its retries are spent on a status the session retries. After
@@ -75,6 +79,15 @@ def _record(host, ok, seconds=0.0):
             _failures[host] = (count + 1, spent + seconds)
 
 
+def is_cloudflare_block(status, headers):
+    """A challenge (cf-mitigated, on any status), or a 429 through Cloudflare. Every response
+    from a Cloudflare-fronted site says Server: cloudflare, so a plain 503 from the city's own
+    server still gets its retries."""
+    if "cf-mitigated" in headers:
+        return True
+    return status == 429 and (headers.get("Server") or "").lower() == "cloudflare"
+
+
 class _Retry(Retry):
     """urllib3 sleeps the raw Retry-After (an hour, if a server says so); cap it."""
 
@@ -83,6 +96,8 @@ class _Retry(Retry):
         return None if after is None else min(after, MAX_BACKOFF)
 
     def increment(self, method=None, url=None, response=None, error=None, _pool=None, _stacktrace=None):
+        if response is not None and is_cloudflare_block(response.status, response.headers):
+            raise MaxRetryError(_pool, url, f"Cloudflare {response.status}; not retried")
         # urllib3 counts a reset and a read timeout alike as `read`. A reset is cheap and often
         # passes; a timeout costs the caller's whole read timeout each time.
         if isinstance(error, ReadTimeoutError) and sum(

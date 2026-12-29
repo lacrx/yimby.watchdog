@@ -20,6 +20,7 @@ class Handler(BaseHTTPRequestHandler):
     script = []  # status codes to return in order; "reset" drops the connection
     hits = 0
     retry_after = "0"
+    extra = {}  # headers added to every response
 
     def do_GET(self):
         cls = type(self)
@@ -32,9 +33,15 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(step)
         if step == 429:
             self.send_header("Retry-After", type(self).retry_after)
+        for k, v in type(self).extra.items():
+            if k != "Server":  # send_response already sent one, from version_string
+                self.send_header(k, v)
         self.send_header("Content-Length", "2")
         self.end_headers()
         self.wfile.write(b"ok")
+
+    def version_string(self):
+        return type(self).extra.get("Server") or super().version_string()
 
     def log_message(self, *a):
         pass
@@ -45,6 +52,7 @@ class Resilience(unittest.TestCase):
     def setUp(self):
         Handler.hits = 0
         Handler.retry_after = "0"
+        Handler.extra = {}
         self.server = HTTPServer(("127.0.0.1", 0), Handler)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.url = f"http://127.0.0.1:{self.server.server_port}/x"
@@ -64,6 +72,20 @@ class Resilience(unittest.TestCase):
 
     def test_5xx_and_429_are_retried(self):
         Handler.script = [503, 429, 200]
+        self.assertEqual(http.session().get(self.url).status_code, 200)
+        self.assertEqual(Handler.hits, 3)
+
+    def test_a_cloudflare_429_or_503_is_not_retried(self):
+        for headers, status in (({"cf-mitigated": "challenge"}, 429),
+                                ({"cf-mitigated": "challenge"}, 503),
+                                ({"Server": "cloudflare"}, 429)):
+            Handler.hits, Handler.extra, Handler.script = 0, headers, [status, 200]
+            http.reset_breakers()
+            self.assertEqual(http.session().get(self.url).status_code, status)
+            self.assertEqual(Handler.hits, 1)
+
+    def test_an_origin_5xx_through_cloudflare_is_still_retried(self):
+        Handler.extra, Handler.script = {"Server": "cloudflare"}, [503, 500, 200]
         self.assertEqual(http.session().get(self.url).status_code, 200)
         self.assertEqual(Handler.hits, 3)
 
