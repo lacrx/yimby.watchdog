@@ -8,7 +8,7 @@ This repo is the ETL/pipeline layer for civic monitoring. It scrapes meeting age
 
 ## Architecture
 
-**What actually runs:** the local `civic-pipeline` cron does scraping and extraction: `local --deep --extract-until 4` nightly at 1am, and `local --deep --hot-only` at 6pm Tue–Fri. `escribe-sweep` runs at 4:17, 8:17, 11:17, 14:17 and 21:17 to retry Cloudflare-blocked eScribe downloads. `burn-governor` runs every 15 minutes from 1 to 6 AM and Friday 6 to 11 AM. It reads `claude-usage` and works the cold queue in four shards only while the week is behind pace; it waits while the pipeline runs. Its rules are in `burn_governor.py`.
+**What actually runs:** the local `civic-pipeline` cron does scraping and extraction: `local --deep --extract-until 4` nightly at 1am, and `local --deep --hot-only` at 6pm Tue–Fri. `escribe-sweep` runs at 4:17, 8:17, 11:17, 14:17 and 21:17 to retry Cloudflare-blocked eScribe downloads. `burn-governor` runs every 15 minutes from 1 to 6 AM, 10 AM to 5 PM, and Friday 6 to 11 AM. It reads `claude-usage` and works the cold queue only while the week is behind pace, on 1 to 8 workers steered to spend the 5-hour window's room by its reset; it waits while the pipeline runs. By day it starts only after 15 idle minutes and stops when the plan is in use elsewhere. Its rules are in `burn_governor.py`.
 
 **Config:** Jurisdiction-specific settings (city name, council roster, feeds, advocacy lens) live in AWS SSM Parameter Store. Local dev uses `config.local.yaml` fallback. `agencies.yaml` is the structural scraper registry (platforms, URLs, bodies). See `config.py` for the loader.
 
