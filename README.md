@@ -65,7 +65,7 @@ civic-pipeline local (cron: 1am nightly, 6pm Tue-Fri --hot-only)
   └── pipeline_doctor health check
 
 burn-governor (cron, every 15 min 1-6 AM and Fri 6-11 AM)
-  └── Cold backlog in two shards, only while weekly usage is behind pace
+  └── Cold backlog in four shards, only while weekly usage is behind pace
 
 escribe-sweep (cron, a few times a day)
   └── Retry eScribe downloads blocked by the Cloudflare challenge
@@ -190,7 +190,7 @@ Local cron:
 | 1:00 AM daily | Full pipeline: scrape all, permits, status refresh, merge + rollup, hot + cold extraction until 4:00 |
 | 6:00 PM Tue-Fri | Evening catch (`--hot-only`): scrape + recent-meeting extraction (agendas often posted afternoon before meetings) |
 | 4:17, 8:17, 11:17, 14:17, 21:17 | `escribe-sweep`: retry Cloudflare-blocked eScribe downloads |
-| every 15 min, 1-6 AM and Fri 6-11 AM | `burn-governor`: spend unused weekly plan allowance on the cold backlog, two shards at once, only while usage is behind pace. Decisions in `data/pipeline/burn-governor.jsonl` |
+| every 15 min, 1-6 AM and Fri 6-11 AM | `burn-governor`: spend unused weekly plan allowance on the cold backlog, four shards at once, only while usage is behind pace. Decisions in `data/pipeline/burn-governor.jsonl` |
 
 ### Cron Setup
 

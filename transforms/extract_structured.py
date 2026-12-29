@@ -1843,12 +1843,15 @@ def save_priority_cache():
     if _priority_cache is None:
         return
     PRIORITY_CACHE.parent.mkdir(parents=True, exist_ok=True)
-    # Two burn-governor shards and the doctor each add verdicts; merge with what is on
-    # disk so the last writer does not drop the others' entries.
-    merged = {**_load_priority_cache(), **_priority_cache}
-    tmp = PRIORITY_CACHE.with_suffix(f".{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(merged))
-    tmp.replace(PRIORITY_CACHE)
+    # The burn-governor shards and the doctor each add verdicts; merge with what is on
+    # disk under a lock, so a writer between another's read and replace is not dropped.
+    import fcntl
+    with open(PRIORITY_CACHE.with_suffix(".lock"), "w") as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        merged = {**_load_priority_cache(), **_priority_cache}
+        tmp = PRIORITY_CACHE.with_suffix(f".{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(merged))
+        tmp.replace(PRIORITY_CACHE)
 
 
 def _backlog_key(item):

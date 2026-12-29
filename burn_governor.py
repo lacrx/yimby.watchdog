@@ -27,7 +27,9 @@ week from 61% to 93% and an average one from 91% to 95%, with no cap hit caused.
 Report: reports.lacrx.com/2026-12-21-pace-governor-v2-shaped-by-your-usage.html
 
 Each step runs `extract_structured.py --queue cold --minutes <step>` as WORKERS
-processes, each taking its own shard of the queue. Exit 0 always for "nothing to do";
+processes (4 by default), each taking its own shard of the queue. Two left the 5-hour
+window under half full at 6 AM (48% on Dec 29); each worker is its own `claude -p`
+call per document, so more of them change throughput only. Exit 0 always for "nothing to do";
 every decision is one JSON line in data/pipeline/burn-governor.jsonl.
 
     ./burn-governor              # the cron entry point (wrapper sets auth and venv)
@@ -145,7 +147,7 @@ def run_step(minutes, workers):
             shard = ["--shard", "%d/%d" % (i, workers)] if workers > 1 else []
             procs.append(subprocess.Popen(cmd + shard, stdin=subprocess.DEVNULL,
                                           stdout=out, stderr=subprocess.STDOUT, cwd=ROOT))
-            time.sleep(5)  # stagger: both shards presplit and read the queue at start
+            time.sleep(5)  # stagger: the shards presplit and read the queue at start
         return max(p.wait() for p in procs)
 
 
@@ -153,7 +155,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--dry-run", action="store_true", help="print the decision, run nothing")
     ap.add_argument("--step", type=int, default=15, help="minutes per extraction step")
-    ap.add_argument("--workers", type=int, default=int(os.environ.get("BURN_WORKERS", 2)))
+    ap.add_argument("--workers", type=int, default=int(os.environ.get("BURN_WORKERS", 4)))
     a = ap.parse_args(argv)
 
     steps = 0
