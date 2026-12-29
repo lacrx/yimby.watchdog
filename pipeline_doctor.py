@@ -74,6 +74,8 @@ RUN_WINDOW_DAYS = 7  # window for zero-extraction run counting
 DATE_BACKFILL_TIMEOUT_SEC = 300  # per-agency cap on a granicus archive backfill
 DATE_BACKFILL_BUDGET_SEC = 600   # total backfill spend per doctor run
 CADENCE_QUIET_DAYS = 21  # regular-cadence agencies silent longer than this are flagged
+RECESS_MAX_DAYS = 45  # last year's gap longer than this was an outage, not a recess
+RECESS_ALIGN_DAYS = 14  # last year's gap must start this close to the same calendar day
 
 
 def read_tail(path, lines=500):
@@ -443,7 +445,7 @@ def find_stale_permits(today=None):
     return out
 
 
-def find_stale_agencies(max_age_days=30):
+def find_stale_agencies(max_age_days=30, today=None):
     """Agencies that stopped producing dated meeting documents.
 
     Catches scrapers that run without errors but stop producing documents
@@ -467,7 +469,7 @@ def find_stale_agencies(max_age_days=30):
 
     Returns [(name, newest_date_or_never, reason)].
     """
-    today_d = datetime.now().date()
+    today_d = today or datetime.now().date()
     quiet_cutoff = (today_d - timedelta(days=CADENCE_QUIET_DAYS)).isoformat()
     today = today_d.isoformat()
     stale = []
@@ -493,6 +495,25 @@ def find_stale_agencies(max_age_days=30):
                 # and the gap belongs to the council, not the scraper.
                 if _newest_meeting_row(slug) > quiet_cutoff:
                     continue
+                # A scheduled recess (December break) repeats: if last year's gap
+                # started within RECESS_ALIGN_DAYS of the same calendar point, lasted at
+                # most RECESS_MAX_DAYS, and this silence is no longer than it + 7 days,
+                # it is the council's recess, not the scraper. A longer gap last year
+                # was more likely an outage of ours, and must not excuse this one.
+                newest_d = datetime.strptime(newest, "%Y-%m-%d").date()
+                prev_today = today_d - timedelta(days=365)
+                all_d = [datetime.strptime(d, "%Y-%m-%d").date() for d in dates]
+                before = [d for d in all_d if d <= prev_today]
+                after = [d for d in all_d if d > prev_today]
+                if before and after:
+                    last_gap = (min(after) - max(before)).days
+                    silence = (today_d - newest_d).days
+                    aligned = abs((max(before) - (newest_d - timedelta(days=365))).days) \
+                        <= RECESS_ALIGN_DAYS
+                    if (aligned and CADENCE_QUIET_DAYS < last_gap <= RECESS_MAX_DAYS
+                            and silence <= last_gap + 7):
+                        print(f"  INFO: {name}: seasonal recess (same window quiet last year)")
+                        continue
                 stale.append((name, newest,
                               f"normally meets every ~{gaps[len(gaps) // 2]}d but silent >{CADENCE_QUIET_DAYS}d"))
     return stale
