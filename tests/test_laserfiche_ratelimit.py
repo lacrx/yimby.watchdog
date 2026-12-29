@@ -122,7 +122,7 @@ class WalkTest(unittest.TestCase):
 
 
 class FetchTest(unittest.TestCase):
-    def run_fetch(self, state, collect=None, download=True, client_error=None, files=()):
+    def run_fetch(self, state, collect=None, download=True, client_error=None, files=(), info=None):
         cfg = {"name": "Vista", "laserfiche_repo": "r-x", "body_folders": {"A": 1, "B": 2}}
         tmp = Path(tempfile.mkdtemp())
         (tmp / "documents").mkdir()
@@ -130,6 +130,9 @@ class FetchTest(unittest.TestCase):
             (tmp / "documents" / name).write_text("text")
         self.tmp = tmp
         client = mock.Mock(requests=3)
+        self.client = client
+        if info is not None:
+            client.get_doc_info.side_effect = info
         if isinstance(download, Exception):
             client.download_pdf.side_effect = download
         else:
@@ -139,7 +142,7 @@ class FetchTest(unittest.TestCase):
                 mock.patch.object(lf, "load_agencies", return_value={"vista": cfg}), \
                 mock.patch.object(lf, "agency_data_dir", return_value=tmp), \
                 mock.patch.object(lf, "load_json", return_value=state), \
-                mock.patch.object(lf, "save_json"), \
+                mock.patch.object(lf, "save_json") as self.saved, \
                 mock.patch.object(lf, "rebuild_doc_index"), \
                 mock.patch.object(lf, "log_discovery"), \
                 mock.patch.object(lf, "extract_text", return_value="text"), \
@@ -233,6 +236,36 @@ class FetchTest(unittest.TestCase):
             self.run_fetch(state, collect=[[(9, "", "pc 2024 AG 02/20")], []], download=False)
         self.assertEqual(state["doc_failures"], {})
         self.assertEqual(state["meetings"], {})
+
+    def test_busy_browser_does_not_count_against_documents(self):
+        # Another process (escribe-sweep) holding the browser is no fault of the document.
+        state = {"last_fetch": None, "meetings": {}}
+        docs = [(9, "", "pc 2024 AG 02/20"), (10, "", "pc 2024 AG 02/20 b")]
+        with mock.patch.object(lf.civic_utils, "_cf_busy_until", lf.time.time() + 300):
+            self.run_fetch(state, collect=[docs, []], download=False)
+        self.assertEqual(state["doc_failures"], {})
+        self.assertEqual(state["meetings"], {})
+        self.assertEqual(self.client.download_pdf.call_count, 1)  # stopped after the first
+
+    def test_out_of_time_stops_downloads_and_still_saves(self):
+        state = {"last_fetch": None, "meetings": {}}
+        with mock.patch.object(lf, "RUN_SECONDS", -1):
+            code, _, _ = self.run_fetch(state, collect=[[(9, "", "pc 2024 AG 02/20")], []])
+        self.assertEqual(code, 0)
+        self.client.download_pdf.assert_not_called()
+        self.assertNotIn("last_full_walk", state)  # the backlog is not done
+        self.saved.assert_called()
+
+    def test_doc_info_error_records_no_partial_meeting(self):
+        # Undated names need doc-info; a plain 500 on the second must not leave the meeting
+        # recorded with only the first document.
+        state = {"last_fetch": None, "meetings": {}}
+        info = [{"metadata": {"fInfo": [{"name": "Meeting Date", "values": ["02/20/2024"]}]}},
+                lf.requests.HTTPError("500", response=mock.Mock(status_code=500))]
+        code, _, _ = self.run_fetch(state, collect=[[(9, "", "x"), (10, "", "y")], []], info=info)
+        self.assertEqual(code, 1)
+        self.assertEqual(state["meetings"], {})
+        self.client.download_pdf.assert_not_called()
 
     def test_meeting_with_its_documents_is_recorded(self):
         state = {"last_fetch": None, "meetings": {}}
