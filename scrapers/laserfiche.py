@@ -216,13 +216,17 @@ class LaserficheClient:
 
 def extract_date(name, metadata=None):
     if metadata and metadata.get("fInfo"):
-        for field in metadata["fInfo"]:
-            if "date" in field.get("name", "").lower() and field.get("values"):
-                for fmt in ["%m/%d/%Y", "%Y-%m-%d"]:
-                    try:
-                        return datetime.strptime(field["values"][0], fmt)
-                    except ValueError:
-                        continue
+        # A "Meeting Date" field beats a posting/created date.
+        fields = sorted(
+            (f for f in metadata["fInfo"]
+             if "date" in f.get("name", "").lower() and f.get("values")),
+            key=lambda f: "meeting" not in f["name"].lower())
+        for field in fields:
+            for fmt in ["%m/%d/%Y", "%Y-%m-%d"]:
+                try:
+                    return datetime.strptime(field["values"][0], fmt)
+                except ValueError:
+                    continue
 
     m = re.search(r"(\d{4})\s+(?:AG\s+)?(\d{2})/(\d{2})", name)
     if m:
