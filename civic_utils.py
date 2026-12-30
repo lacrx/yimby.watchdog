@@ -528,10 +528,19 @@ DEAD_LINK_MAX_PER_RUN = 5
 _dead_links = {}  # host -> markers written this process
 
 
+BAD_BODY_RECHECK_DAYS = 14
+
+
 def _dead_link_marker_expired(marker):
-    """True for a 404/410 marker older than DEAD_LINK_RECHECK_DAYS; empty-200 markers never expire."""
+    """True for a 404/410 marker older than DEAD_LINK_RECHECK_DAYS, or a bad-body marker
+    older than BAD_BODY_RECHECK_DAYS; empty-200 and image markers never expire."""
     try:
         data = json.loads(marker.read_text())
+        if data.get("reason") == "bad-body":
+            at = datetime.fromisoformat(data["at"])
+            if at.tzinfo is None:
+                at = at.astimezone()
+            return (datetime.now().astimezone() - at).days >= BAD_BODY_RECHECK_DAYS
         if data.get("status") not in (404, 410):  # empty-200 markers carry no status
             return False
         at = datetime.fromisoformat(data["at"])
@@ -547,6 +556,15 @@ def _dead_link_room(url):
     host = (urlparse(url).hostname or "").lower()
     _dead_links[host] = _dead_links.get(host, 0) + 1
     return _dead_links[host] <= DEAD_LINK_MAX_PER_RUN
+
+
+def _is_broken_file(resp):
+    """A 200 whose body is a file, just not a usable one. An HTML page is not marked: it
+    can be a challenge, a login or an error page, and those must keep failing loudly."""
+    body = (resp.content or b"").lstrip()[:512].lower()
+    ctype = str(resp.headers.get("Content-Type", "") or "").lower()
+    return (resp.status_code == 200 and bool(body) and "html" not in ctype
+            and not body.startswith((b"<", b"{")))
 
 
 def download_pdf(url, dest_path, headers=None, verify=True, dead_link_ok=False):
@@ -638,6 +656,15 @@ def download_pdf(url, dest_path, headers=None, verify=True, dead_link_ok=False):
                                        request_headers=hdrs, phase="download")
         log_failure(agency, "download", url=fetched, status=resp.status_code,
                     msg="non-PDF response", fixture=fixture)
+        if _is_broken_file(resp):
+            # A broken file the source really serves (North Park's 2025-04-15 minutes:
+            # 128 bytes of MacBinary header) failed every night. Log it, then ask again
+            # every BAD_BODY_RECHECK_DAYS, so the alert repeats fortnightly, not daily.
+            marker.write_text(json.dumps(
+                {"url": url, "reason": "bad-body", "size": len(resp.content or b""),
+                 "content_type": resp.headers.get("Content-Type"),
+                 "head": (resp.content or b"")[:16].hex(),
+                 "at": datetime.now().astimezone().isoformat(timespec="seconds")}))
         return False
     except Exception as e:
         status = getattr(getattr(e, "response", None), "status_code", None)
