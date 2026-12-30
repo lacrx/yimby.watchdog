@@ -521,8 +521,39 @@ def _viewer_iframe_url(resp, url):
     return inner
 
 
-def download_pdf(url, dest_path, headers=None, verify=True):
+DEAD_LINK_RECHECK_DAYS = 90
+# A few stale links on a hand-kept listing are normal; many in one run are a site move.
+# Past this many 404/410 markers per host in one process, they are logged as failures.
+DEAD_LINK_MAX_PER_RUN = 5
+_dead_links = {}  # host -> markers written this process
+
+
+def _dead_link_marker_expired(marker):
+    """True for a 404/410 marker older than DEAD_LINK_RECHECK_DAYS; empty-200 markers never expire."""
+    try:
+        data = json.loads(marker.read_text())
+        if data.get("status") not in (404, 410):  # empty-200 markers carry no status
+            return False
+        at = datetime.fromisoformat(data["at"])
+        if at.tzinfo is None:
+            at = at.astimezone()  # a hand-edited or older marker
+    except (OSError, ValueError, KeyError, AttributeError, TypeError):
+        return False
+    return (datetime.now().astimezone() - at).days > DEAD_LINK_RECHECK_DAYS
+
+
+def _dead_link_room(url):
+    """Count a dead link for its host; False once the host passes DEAD_LINK_MAX_PER_RUN."""
+    host = (urlparse(url).hostname or "").lower()
+    _dead_links[host] = _dead_links.get(host, 0) + 1
+    return _dead_links[host] <= DEAD_LINK_MAX_PER_RUN
+
+
+def download_pdf(url, dest_path, headers=None, verify=True, dead_link_ok=False):
     """Download a PDF. Skips if already exists and valid.
+
+    dead_link_ok: the caller scrapes a hand-kept listing, so a 404/410 means
+    the listing is stale; remember it (.nofile marker) instead of logging a failure.
 
     For .pdf destinations an existing file must start with %PDF; otherwise
     (e.g. a saved challenge page) it is deleted and re-fetched.
@@ -530,8 +561,12 @@ def download_pdf(url, dest_path, headers=None, verify=True):
     """
     if dest_path.with_suffix(".docx").exists() and dest_path.with_suffix(".txt").exists():
         return True  # fetched before as a .docx; see _save_docx
-    if nofile_marker(dest_path).exists():
-        return False  # the source served nothing for it before; see below
+    marker = nofile_marker(dest_path)
+    if marker.exists():
+        if _dead_link_marker_expired(marker):
+            marker.unlink(missing_ok=True)
+        else:
+            return False  # the source served nothing for it before; see below
     if dest_path.exists() and dest_path.stat().st_size > 0:
         if dest_path.suffix.lower() != ".pdf" or _is_pdf_file(dest_path):
             return True
@@ -613,6 +648,11 @@ def download_pdf(url, dest_path, headers=None, verify=True):
             until = _escribe_mark_blocked()
             print(f"  eScribe Cloudflare challenge (403); browser bypass failed; "
                   f"pausing until {datetime.fromtimestamp(until):%H:%M}", flush=True)
+        elif dead_link_ok and status in (404, 410) and _dead_link_room(url):
+            nofile_marker(dest_path).write_text(json.dumps(
+                {"url": url, "status": status,
+                 "at": datetime.now().astimezone().isoformat(timespec="seconds")}))
+            print(f"  download: source lists a missing file ({status}) for {url}", flush=True)
         else:
             # Not the eScribe 403 path, which has its own cooldown and sweep.
             # Capturing those too would fill the fixture directory with a
