@@ -57,6 +57,21 @@ class Fetch(unittest.TestCase):
             self.assertEqual(hcd_letters.cmd_fetch(args), 3)
         logged.assert_called_once()
 
+    def test_significant(self):
+        def letter(kind, law):
+            return {"type": kind, "law": law}
+        self.assertTrue(hcd_letters.significant(letter(
+            "SB 79 Ordinance/Alternative Plan Findings Letter",
+            "Transit Oriented Development Zones (SB 79 of 2025)")))
+        self.assertTrue(hcd_letters.significant(letter("Notice of Violation", "Housing Element Law")))
+        self.assertTrue(hcd_letters.significant(letter("Technical Assistance Letter", "Density Bonus Law")))
+        # One template sent to many cities: PDF kept, not in the feed.
+        self.assertFalse(hcd_letters.significant(letter(
+            "Technical Assistance Letter - Repeal Request", "Accessory Dwelling Unit Law")))
+        self.assertFalse(hcd_letters.significant(letter(
+            "Ordinance Findings Letter", "Accessory Dwelling Unit Law")))
+        self.assertFalse(hcd_letters.significant(letter("Letter of Inquiry", "Housing Element Law")))
+
     def test_watched_names(self):
         agencies = {"vista": {"name": "City of Vista"}, "sdcounty": {"name": "County of San Diego"},
                     "sandag": {"name": "SANDAG"}}
