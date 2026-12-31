@@ -19,9 +19,12 @@ Each run:
     (log_failure, exit 3), because a dashboard that suddenly lists nothing
     means HCD moved it, not that HCD stopped writing letters;
   - stores every letter it has not seen in data/hcd/letters.json;
-  - for a new letter to a jurisdiction in agencies.yaml, downloads the PDF to
-    data/hcd/letters/ and adds an intel item (data/intel/intel-<today>.json),
-    which monthly_rollup files under the letter's month.
+  - downloads the PDF of every letter in the window, statewide, to
+    data/hcd/letters/ (a letter already on disk is skipped);
+  - adds an intel item (data/intel/intel-<today>.json), which monthly_rollup
+    files under the letter's month, for each new letter to a jurisdiction in
+    agencies.yaml (direct) and each new significant() letter elsewhere
+    (pattern: HCD's reading of a law it will apply to our cities too).
 
 Some rows carry no PDF ("Contact HCD for a copy of ..."). Those still become
 intel items, linked to the dashboard.
@@ -175,6 +178,32 @@ def watched_jurisdictions():
     return names
 
 
+# HCD's letters bind only the city they go to, but they are HCD's reading of a state
+# law, and HCD applies it to every city. So a letter that states a reading is worth
+# knowing wherever it went. These are those: findings, violations, decertifications,
+# and any letter under a law other than ADU law or bare housing element law.
+# Repeal requests and ADU ordinance findings repeat one template; their PDFs are
+# kept, but they do not go to the intel feed.
+SIGNIFICANT_TYPES = (
+    "SB 79 Ordinance", "Notice of Violation", "Notice of Potential Violation",
+    "Corrective Action", "Decertification", "Recertification", "Determination Letter",
+)
+SIGNIFICANT_LAWS = (
+    "Housing Accountability Act", "Density Bonus", "SB 9 ", "SB 35 ", "SB 79 ",
+    "Housing Crisis Act", "SB 684 ", "AB 2011 ", "AB 2097 ", "SB 4 ",
+    "Permit Streamlining", "No Net Loss", "Affirmatively Further",
+)
+ROUTINE_TYPES = ("Repeal Request", "Substantially Compliant")
+
+
+def significant(letter):
+    """True for a letter outside our jurisdictions that still belongs in the intel feed."""
+    kind, law = letter.get("type") or "", letter.get("law") or ""
+    if any(t in kind for t in ROUTINE_TYPES):
+        return False
+    return any(t in kind for t in SIGNIFICANT_TYPES) or any(l in law for l in SIGNIFICANT_LAWS)
+
+
 def letter_key(letter):
     # Case numbers repeat across letters (one case, several letters); task numbers do not.
     return letter.get("task") or f"{letter.get('case')}|{letter.get('date')}|{letter.get('type')}"
@@ -185,7 +214,7 @@ def pdf_name(letter):
     return stem.strip("-").lower() + ".pdf"
 
 
-def intel_item(letter, pdf_path=None):
+def intel_item(letter, pdf_path=None, watched=True):
     title = f"HCD {letter['type']}: {letter['jurisdiction']} ({letter['law']})"
     return {
         "source": "HCD Enforcement Letters",
@@ -194,9 +223,11 @@ def intel_item(letter, pdf_path=None):
         "url": letter.get("url") or DASHBOARD_URL,
         "published": letter["date"],
         "hash": f"hcd-{letter_key(letter)}",
-        "detection": "direct",
-        "matched_keywords": [letter["jurisdiction"]],
-        "relevance_score": 10,
+        # A letter to one of our cities is a direct hit; elsewhere it is the reading
+        # HCD will apply to ours, scored like a relevant pattern hit.
+        "detection": "direct" if watched else "pattern",
+        "matched_keywords": [letter["jurisdiction"] if watched else letter["law"]],
+        "relevance_score": 10 if watched else 6,
         "hcd_case": letter.get("case"),
         "pdf": str(pdf_path.relative_to(DATA_DIR)) if pdf_path else None,
     }
@@ -233,21 +264,27 @@ def cmd_fetch(args):
         print(f"WARNING: hcd letters: all {len(letters)} rows are new; older ones may be missed")
     watched = watched_jurisdictions()
     ours = [l for l in new if l.get("jurisdiction") in watched]
-    print(f"New: {len(new)} letters, {len(ours)} to watched jurisdictions")
-    for l in ours:
+    elsewhere = [l for l in new if l.get("jurisdiction") not in watched and significant(l)]
+    print(f"New: {len(new)} letters, {len(ours)} to watched jurisdictions, "
+          f"{len(elsewhere)} significant elsewhere")
+    for l in ours + elsewhere:
         print(f"  {l['date']} {l['jurisdiction']}: {l['type']} ({l['law']})")
     if args.dry_run:
         return 0
 
-    items = []
-    for l in ours:
-        pdf_path = None
+    # Every letter in the window gets its PDF, statewide. One already on disk costs a
+    # stat, so this is a download only for a new letter or one that failed before.
+    pdfs = {}
+    for l in letters:
         if l.get("url"):
             PDF_DIR.mkdir(parents=True, exist_ok=True)
             path = PDF_DIR / pdf_name(l)
-            if download_pdf(l["url"], path):
-                pdf_path = path
-        items.append(intel_item(l, pdf_path))
+            # HCD's list is the listing: a 404 there is its stale link, not our failure.
+            if download_pdf(l["url"], path, dead_link_ok=True):
+                pdfs[letter_key(l)] = path
+
+    items = [intel_item(l, pdfs.get(letter_key(l))) for l in ours]
+    items += [intel_item(l, pdfs.get(letter_key(l)), watched=False) for l in elsewhere]
 
     if items:
         INTEL_DIR.mkdir(parents=True, exist_ok=True)
