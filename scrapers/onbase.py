@@ -66,6 +66,7 @@ ITEMS_FINAL_DAYS = 7
 # some downloads with its "internal error" page and serves them fine by day; until
 # 2026-12-31 a meeting was marked done anyway, and 33 attachments were never retried.
 ITEMS_MAX_RETRIES = 5
+ERROR_PAGE = "<title>Error - OnBase Agenda Online</title>"
 RECORDS_SHARE = 0.6  # of the budget, at most, for the records pass
 SEARCH_SPLIT = 60   # a month returning this many rows may be truncated: split it
 # Rows that are not a body's meeting record: letters from the public compiled
@@ -148,6 +149,10 @@ class Site:
         r = self.s.get(f"{self.base}/{path}", params=params, timeout=90)
         r.raise_for_status()
         time.sleep(0.3)
+        # At night the site answers some pages with its error page as a 200. Read as
+        # a page with no items, it marked 42 meetings done with no attachments.
+        if ERROR_PAGE in r.text[:2000]:
+            raise RuntimeError(f"OnBase error page for {path}")
         return r.text
 
     def search(self, start, end):
@@ -294,7 +299,12 @@ def fetch(slug, cfg, state, deadline):
         months += [m for m in months_back(older_from, floor_d) if m[0] < months[-1][0]]
         out_of_time = False
         for start, end in months:
-            rows = site.search(start, end)
+            try:
+                rows = site.search(start, end)
+            except RuntimeError as e:
+                # Stop here so backfilled_to cannot pass a month that was never read.
+                print(f"  {name}: {e}; searching again next run", flush=True)
+                break
             searched += 1
             found += len(rows)
             for row in rows:

@@ -45,6 +45,17 @@ class FetchItemsRetry(unittest.TestCase):
             self.run_once(Path(d), entry, lambda url, dest: False)
             self.assertTrue(entry["items_done"])
 
+    def test_error_page_raises_and_leaves_meeting_queued(self):
+        sess = mock.Mock()
+        sess.get.return_value = mock.Mock(
+            text="\r\n<html><head><title>Error - OnBase Agenda Online</title>", status_code=200)
+        site = onbase.Site("211agendaonlinecouncil", sess)
+        entry = {}
+        with mock.patch.object(onbase.time, "sleep"):
+            with self.assertRaises(RuntimeError):
+                onbase.fetch_items(site, "5", "2025-01-01", Path("."), entry)
+        self.assertNotIn("items_done", entry)
+
     def test_success_or_marker_marks_done(self):
         with tempfile.TemporaryDirectory() as d:
             def dl(url, dest):
