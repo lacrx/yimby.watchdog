@@ -49,7 +49,7 @@ sys.path.insert(0, str(REPO_ROOT))
 from bs4 import BeautifulSoup
 
 from civic_utils import (
-    agency_data_dir, download_pdf, extract_text, load_json, save_json,
+    agency_data_dir, download_pdf, extract_text, load_json, nofile_marker, save_json,
     safe_filename, USER_AGENT, unwatched,
 )
 from lib import http
@@ -62,6 +62,10 @@ SITES = {
 }
 RECENT_DAYS = 120   # re-searched every run: minutes post weeks after a meeting
 ITEMS_FINAL_DAYS = 7
+# Runs a meeting stays queued while an attachment fails. At night the site answers
+# some downloads with its "internal error" page and serves them fine by day; until
+# 2026-12-31 a meeting was marked done anyway, and 33 attachments were never retried.
+ITEMS_MAX_RETRIES = 5
 RECORDS_SHARE = 0.6  # of the budget, at most, for the records pass
 SEARCH_SPLIT = 60   # a month returning this many rows may be truncated: split it
 # Rows that are not a body's meeting record: letters from the public compiled
@@ -205,7 +209,7 @@ def fetch_items(site, row_id, row_date, docs_dir, entry, deadline=float("inf"), 
     """Download one meeting's item attachments. Returns documents added."""
     mid = f"{site.prefix}-{row_id}"
     row = {"id": row_id, "date": row_date}
-    added = 0
+    added = failed = 0
     if not entry.get("items_done") and row["date"] >= attachments_since:
         complete = True
         for item in parse_items(site.get("Meetings/ViewMeetingAgenda", meetingId=row["id"], type="agenda")):
@@ -217,13 +221,24 @@ def fetch_items(site, row_id, row_date, docs_dir, entry, deadline=float("inf"), 
             for pid, name in parse_attachments(page):
                 label = safe_filename(_PDF_EXT.sub("", name), 60)
                 dest = docs_dir / f"{mid}-p{pid}-{label}.pdf"
-                if not dest.exists() and download_pdf(site.doc_url(row["id"], 1, item, pid), dest):
+                if dest.exists():
+                    continue
+                if download_pdf(site.doc_url(row["id"], 1, item, pid), dest):
                     extract_text(dest)
                     added += 1
+                elif not nofile_marker(dest).exists():
+                    failed += 1  # a marker means the source has no file: settled
         # Attachments post with the agenda; a week after the meeting they are final.
         # Re-walking every recent meeting's item pages each night took half the budget.
         if complete and row["date"] < (date.today() - timedelta(days=ITEMS_FINAL_DAYS)).isoformat():
-            entry["items_done"] = True
+            tries = entry.get("items_retries", 0)
+            if failed and tries < ITEMS_MAX_RETRIES:
+                entry["items_retries"] = tries + 1
+            else:
+                entry["items_done"] = True
+                if failed:
+                    print(f"  {mid}: {failed} attachments still failing after "
+                          f"{ITEMS_MAX_RETRIES} retries; giving up", flush=True)
     return added
 
 
