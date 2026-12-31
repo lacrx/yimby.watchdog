@@ -393,6 +393,13 @@ INTEL_RC=0
 run_with_timeout python3 scrapers/intel_feed.py >> data/intel/feed.log 2>&1 || INTEL_RC=$?
 if [ "$INTEL_RC" -ne 0 ]; then log_phase_error "Intel feed" "$INTEL_RC" "" "" data/intel/feed.log; else log "Intel feed done."; fi
 
+# HCD Housing Accountability Unit letters to watched jurisdictions (scrapers/hcd_letters.py).
+log "Checking HCD letters..."
+mkdir -p data/hcd
+HCD_RC=0
+run_with_timeout python3 scrapers/hcd_letters.py fetch >> data/hcd/letters.log 2>&1 || HCD_RC=$?
+if [ "$HCD_RC" -ne 0 ]; then log_phase_error "HCD letters" "$HCD_RC" "" "" data/hcd/letters.log; else log "HCD letters done."; fi
+
 # ── 1c: Fetch building permits (agencies with permit config) ──
 CURRENT_YEAR=$(date '+%Y')
 PREV_YEAR=$((CURRENT_YEAR - 1))

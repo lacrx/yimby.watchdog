@@ -32,7 +32,7 @@ sys.path.insert(0, str(REPO_ROOT))
 from lib import http
 
 import feedparser
-from civic_utils import DATA_DIR, claude_p_command
+from civic_utils import DATA_DIR, claude_p_command, log_failure
 import config
 
 INTEL_DIR = DATA_DIR / "intel"
@@ -55,7 +55,6 @@ _DEFAULT_RSS_FEEDS = [
 
 _DEFAULT_WEB_PAGES = [
     {"name": "AG Housing Enforcement", "url": "https://oag.ca.gov/housing", "tier": "state"},
-    {"name": "HCD Enforcement", "url": "https://www.hcd.ca.gov/planning-and-community-development/housing-open-data-tools/housing-element-implementation-and-apr", "tier": "state"},
     {"name": "YIMBY Law Press", "url": "https://www.yimbylaw.org/press", "tier": "enforcement"},
 ]
 
@@ -171,6 +170,11 @@ def fetch_web_pages(state):
         try:
             resp = http.get(page["url"], timeout=30, headers={"User-Agent": USER_AGENT})
             if resp.status_code != 200:
+                # A watched page that stops answering is a source we have lost. The HCD
+                # page this skipped silently went 404 for months (found 2026-12-30).
+                print(f"  ERROR: {page['name']}: HTTP {resp.status_code} for {page['url']}")
+                log_failure("", "Intel web page", url=page["url"], source=page["name"],
+                            status=resp.status_code, msg=f"HTTP {resp.status_code}")
                 continue
 
             content = resp.text
@@ -193,7 +197,9 @@ def fetch_web_pages(state):
                 "is_page_update": True,
             })
         except Exception as e:
-            print(f"  Error checking {page['name']}: {e}")
+            print(f"  ERROR: {page['name']}: {e}")
+            log_failure("", "Intel web page", url=page["url"], source=page["name"],
+                        exc_type=type(e).__name__, msg=str(e)[:300])
 
     return items
 
