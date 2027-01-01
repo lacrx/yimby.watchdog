@@ -112,6 +112,37 @@ class PermitsTest(unittest.TestCase):
                          ("BLD MULTI FAMILY", "Building Permit", 12, "2026-03-02"))
 
 
+class PermitsFetchTest(unittest.TestCase):
+    def _fetch(self, today, year, status=403):
+        from unittest import mock
+
+        class FakeDate(date):
+            @classmethod
+            def today(cls):
+                return today
+
+        resp = mock.Mock(status_code=status)
+        resp.raise_for_status.side_effect = RuntimeError(f"HTTP {status}")
+        with mock.patch.object(sd_permits, "date", FakeDate), \
+             mock.patch.object(sd_permits, "load_agencies", return_value={"x": {}}), \
+             mock.patch.object(sd_permits.http, "get", return_value=resp), \
+             mock.patch.object(sd_permits, "agency_data_dir") as d:
+            result = sd_permits.fetch("x", year)
+        d.assert_not_called()
+        return result
+
+    def test_new_year_file_not_published_yet_is_skipped(self):
+        self.assertEqual(self._fetch(date(2027, 1, 1), 2027), 0)
+
+    def test_missing_file_later_in_year_still_raises(self):
+        with self.assertRaises(RuntimeError):
+            self._fetch(date(2027, 6, 1), 2027)
+
+    def test_missing_earlier_year_still_raises(self):
+        with self.assertRaises(RuntimeError):
+            self._fetch(date(2027, 1, 1), 2026)
+
+
 class MergeTest(unittest.TestCase):
     def test_same_meeting_joins_clip(self):
         import meeting_merge as mm

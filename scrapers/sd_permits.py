@@ -90,6 +90,13 @@ def parse_csv(text):
     return [to_record(r) for r in csv.DictReader(io.StringIO(text)) if r.get("APPROVAL_ID")]
 
 
+NEW_YEAR_GRACE_DAYS = 60  # the city may not have published the new year's file yet
+
+
+def _new_year_window():
+    return date.today().timetuple().tm_yday <= NEW_YEAR_GRACE_DAYS
+
+
 def fetch(slug, year):
     cfg = load_agencies(enabled_only=False)[slug]
     base = cfg.get("permits", {}).get("base_url", DEFAULT_BASE).rstrip("/")
@@ -98,6 +105,9 @@ def fetch(slug, year):
         return 0
     url = f"{base}/approvals_created_{year}_datasd.csv"
     r = http.get(url, timeout=300, headers={"User-Agent": USER_AGENT})
+    if r.status_code in (403, 404) and year == date.today().year and _new_year_window():
+        print(f"{year}: no file published yet ({r.status_code}); skipping")
+        return 0
     r.raise_for_status()
     records = parse_csv(r.content.decode("utf-8-sig", errors="replace"))
     if not records:
