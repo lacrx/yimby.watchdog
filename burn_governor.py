@@ -166,8 +166,55 @@ def last_entry():
 
 
 def read_usage():
-    """(week_used, week_resets, window_used, window_resets) from claude-usage, or raise
-    RuntimeError. window_resets is None when the 5-hour window has not opened."""
+    """(week_used, week_resets, window_used, window_resets), or raise RuntimeError.
+    window_resets is None when the 5-hour window has not opened.
+
+    claude-usage reads the ~/.claude login, to a tenth of a point. That login lapses
+    every 8 hours and for good every few weeks (2027-01-01: two mid-run stops), so a
+    failure falls back to the setup-token's own reading, whole points only."""
+    try:
+        return read_claude_usage()
+    except RuntimeError as e:
+        try:
+            return read_stream_usage()
+        except RuntimeError as e2:
+            raise RuntimeError("%s; fallback: %s" % (e, e2))
+
+
+def read_stream_usage():
+    """Usage from the rate_limit_event a one-word Haiku `claude -p` emits. It runs on
+    the extraction's setup-token, so it needs no ~/.claude login. Utilization comes
+    as a 0-1 fraction to 2 places, resets as epoch seconds."""
+    from civic_utils import claude_p_command
+    cmd, env = claude_p_command()
+    i = cmd.index("--output-format")
+    cmd[i + 1:i + 2] = ["stream-json", "--verbose", "--model", "haiku",
+                        "--no-session-persistence"]
+    try:
+        p = subprocess.run(cmd, input="Reply with exactly: OK", capture_output=True,
+                           text=True, timeout=120, env=env)
+    except (OSError, subprocess.SubprocessError) as e:
+        raise RuntimeError("claude -p did not run: %s" % e)
+    for line in p.stdout.splitlines():
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        if d.get("type") != "rate_limit_event":
+            continue
+        try:
+            w = d["rate_limit_info"]["unifiedWindows"]
+            week, window = w["seven_day"], w.get("five_hour")
+            when = lambda s: datetime.fromtimestamp(s, PT)
+            win_resets = when(window["resetsAt"]) if window and window.get("resetsAt") else None
+            return (round(week["utilization"] * 100, 1), when(week["resetsAt"]),
+                    round((window or {}).get("utilization", 0) * 100, 1), win_resets)
+        except (KeyError, TypeError, ValueError) as e:
+            raise RuntimeError("rate_limit_event not understood: %s" % e)
+    raise RuntimeError("claude -p exit %d with no rate_limit_event" % p.returncode)
+
+
+def read_claude_usage():
     try:
         p = subprocess.run(["claude-usage", "--json"], capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.SubprocessError) as e:

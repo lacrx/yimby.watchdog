@@ -87,7 +87,7 @@ class Usage(unittest.TestCase):
     def run_usage(self, rc, out):
         p = mock.Mock(returncode=rc, stdout=out, stderr="boom")
         with mock.patch.object(bg.subprocess, "run", return_value=p):
-            return bg.read_usage()
+            return bg.read_claude_usage()
 
     def test_reads_the_fields_it_needs(self):
         out = json.dumps({"seven_day": {"utilization": 31, "utilization_precise": 31.4,
@@ -103,6 +103,27 @@ class Usage(unittest.TestCase):
             self.run_usage(2, "")
         with self.assertRaises(RuntimeError):
             self.run_usage(0, '{"seven_day": {}}')
+
+    def test_expired_login_falls_back_to_the_stream_event(self):
+        event = {"type": "rate_limit_event", "rate_limit_info": {"unifiedWindows": {
+            "five_hour": {"utilization": 0.4, "resetsAt": 1798833000},
+            "seven_day": {"utilization": 0.78, "resetsAt": 1798830000}}}}
+        stream = '{"type": "system"}\n' + json.dumps(event) + "\n"
+        runs = [mock.Mock(returncode=2, stdout="", stderr="login expired"),
+                mock.Mock(returncode=0, stdout=stream, stderr="")]
+        with mock.patch.object(bg.subprocess, "run", side_effect=runs) as run:
+            week, resets, window, win_resets = bg.read_usage()
+        self.assertIn("stream-json", run.call_args_list[1].args[0])
+        self.assertEqual((week, window), (78.0, 40.0))
+        self.assertEqual(resets, datetime(2027, 1, 1, 11, 0, tzinfo=PT))
+        self.assertEqual(win_resets, datetime(2027, 1, 1, 11, 50, tzinfo=PT))
+
+    def test_no_event_in_the_fallback_is_still_an_error(self):
+        runs = [mock.Mock(returncode=2, stdout="", stderr="login expired"),
+                mock.Mock(returncode=1, stdout='{"type": "result"}\n', stderr="")]
+        with mock.patch.object(bg.subprocess, "run", side_effect=runs), \
+                self.assertRaises(RuntimeError):
+            bg.read_usage()
 
     def test_waits_for_the_pipeline(self):
         with tempfile.TemporaryDirectory() as d, \
