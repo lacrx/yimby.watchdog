@@ -33,7 +33,8 @@ from lib import http
 
 DEFAULT_BASE = "https://seshat.datasd.org/development_permits"
 FIRST_YEAR = 2024  # the first per-year file (earlier years answer 403, checked 2026-12-20)
-BUILDING_TYPES = {"Building Permit", "Combination Building Permit"}
+NEW_YEAR_GRACE_DAYS = 45  # how long into a year the new per-year file may be missing
+BUILDING_TYPES ={"Building Permit", "Combination Building Permit"}
 DU_COLS = ["APPROVAL_DU_EXTREMELY_LOW", "APPROVAL_DU_VERY_LOW", "APPROVAL_DU_LOW",
            "APPROVAL_DU_MODERATE", "APPROVAL_DU_ABOVE_MODERATE"]
 
@@ -98,6 +99,16 @@ def fetch(slug, year):
         return 0
     url = f"{base}/approvals_created_{year}_datasd.csv"
     r = http.get(url, timeout=300, headers={"User-Agent": USER_AGENT})
+    today = date.today()
+    if (r.status_code in (403, 404) and year == today.year and year > FIRST_YEAR
+            and (today - date(year, 1, 1)).days < NEW_YEAR_GRACE_DAYS):
+        # The host answers 403 for a key it hasn't written yet. Only call it "not
+        # published" if last year's file is still reachable, so a real block stays loud.
+        prev = http.get(f"{base}/approvals_created_{year - 1}_datasd.csv", timeout=300,
+                        headers={"User-Agent": USER_AGENT})
+        if prev.status_code == 200:
+            print(f"NOTE: {year} file not yet published; skipping")
+            return 0
     r.raise_for_status()
     records = parse_csv(r.content.decode("utf-8-sig", errors="replace"))
     if not records:
