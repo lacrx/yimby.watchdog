@@ -45,11 +45,9 @@ class RolloverTest(unittest.TestCase):
                                   return_value={"san_diego": {"permits": {"base_url": BASE}}}), \
                 mock.patch.object(sd_permits, "agency_data_dir", return_value=Path(tmp)), \
                 mock.patch.object(sd_permits, "date", _today(*today)), \
-                mock.patch.object(sd_permits.http, "get", side_effect=get):
-            try:
-                return sd_permits.fetch("san_diego", year), list(Path(tmp).rglob("*.jsonl"))
-            except requests.HTTPError:
-                raise
+                mock.patch.object(sd_permits.http, "get", side_effect=get), \
+                mock.patch.object(sd_permits.http, "head", side_effect=get):
+            return sd_permits.fetch("san_diego", year), list(Path(tmp).rglob("*.jsonl"))
 
     def test_new_year_missing_is_skipped(self):
         n, files = self._fetch((2027, 1, 1), {2027: 403, 2026: 200})
